@@ -1,0 +1,381 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  Printer,
+  Share2,
+  X
+} from 'lucide-react';
+import { ActiveDocument, PdfExportQuality } from '../types';
+import { supportsLocalFolderPicker } from '../storage/archiveDb';
+
+export type ExportFormat = 'png' | 'jpeg' | 'webp' | 'pdf';
+export type ExportPageScope = 'all' | 'current';
+
+export interface ExportOptions {
+  fileName: string;
+  format: ExportFormat;
+  pdfQuality: PdfExportQuality;
+  pageScope: ExportPageScope;
+  searchablePdf: boolean;
+  maxPdfBytes: number | null;
+}
+
+interface SaveExportModalProps {
+  open: boolean;
+  document: ActiveDocument | null;
+  storageFolderName: string | null;
+  busy: boolean;
+  onClose: () => void;
+  onChooseFolder: () => Promise<void>;
+  onSave: (opts: ExportOptions) => Promise<void>;
+  onShare: (opts: ExportOptions) => Promise<void>;
+  onCopyImageToClipboard: () => Promise<boolean>;
+  onPrint: () => void;
+}
+
+function estimateBytes(doc: ActiveDocument, opts: ExportOptions): number {
+  const pages =
+    opts.format === 'pdf' && opts.pageScope === 'all'
+      ? doc.pages
+      : [doc.pages[doc.activePageIndex] ?? doc.pages[0]];
+  let total = 0;
+  for (const p of pages) {
+    const mp = (p.width * p.height) / 1_000_000;
+    if (opts.format === 'png') total += mp * 950_000;
+    else if (opts.format === 'jpeg') total += mp * 260_000;
+    else if (opts.format === 'webp') total += mp * 170_000;
+    else {
+      total += opts.pdfQuality === 'compact' ? mp * 165_000 : mp * 420_000;
+    }
+  }
+  if (opts.format === 'pdf' && opts.maxPdfBytes && total > opts.maxPdfBytes) {
+    return opts.maxPdfBytes * 0.92;
+  }
+  return Math.max(25_000, total);
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `~${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `~${Math.round(bytes / 1024)} KB`;
+}
+
+export const SaveExportModal: React.FC<SaveExportModalProps> = ({
+  open,
+  document: doc,
+  storageFolderName,
+  busy,
+  onClose,
+  onChooseFolder,
+  onSave,
+  onShare,
+  onCopyImageToClipboard,
+  onPrint
+}) => {
+  const defaultBase = (doc?.name || 'belge').replace(/\.[^.]+$/, '').trim();
+  const [baseName, setBaseName] = useState(`${defaultBase}-duzenlenmis`);
+  const [format, setFormat] = useState<ExportFormat>(
+    doc?.sourceType === 'pdf' || (doc?.pages.length ?? 0) > 1 ? 'pdf' : 'png'
+  );
+  const [pdfQuality, setPdfQuality] = useState<PdfExportQuality>('compact');
+  const [pageScope, setPageScope] = useState<ExportPageScope>('all');
+  const [searchablePdf, setSearchablePdf] = useState(true);
+  const [maxPdfBytes, setMaxPdfBytes] = useState<number | null>(null);
+  const [copiedImg, setCopiedImg] = useState(false);
+
+  useEffect(() => {
+    if (open && doc) {
+      const clean = doc.name.replace(/\.[^.]+$/, '').trim();
+      setBaseName(`${clean}-duzenlenmis`);
+      setFormat(doc.sourceType === 'pdf' || doc.pages.length > 1 ? 'pdf' : 'png');
+      setPageScope('all');
+      setCopiedImg(false);
+    }
+  }, [open, doc]);
+
+  if (!open || !doc) return null;
+
+  const canPickFolder = supportsLocalFolderPicker();
+  const ext = format === 'jpeg' ? 'jpg' : format;
+  const fullFileName = `${baseName.trim() || 'belge'}.${ext}`;
+
+  const buildOpts = (): ExportOptions => ({
+    fileName: fullFileName,
+    format,
+    pdfQuality,
+    pageScope: format === 'pdf' ? pageScope : 'current',
+    searchablePdf,
+    maxPdfBytes
+  });
+
+  const estLabel = formatSize(estimateBytes(doc, buildOpts()));
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Kaydet ve Paylaş"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4"
+    >
+      <div className="w-full sm:max-w-md bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 safe-pb shadow-[var(--shadow-popover)] animate-sheet-in max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-semibold text-[var(--ink-primary)]">
+              Kaydet ve Paylaş
+            </h3>
+            <span className="px-2 py-0.5 rounded-md bg-[var(--surface-hover)] text-[11px] font-mono text-[var(--ink-secondary)]">
+              {estLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition"
+            aria-label="Kapat"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <label className="block space-y-1.5">
+          <span className="text-xs text-[var(--ink-secondary)]">Dosya Adı</span>
+          <div className="flex items-center rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] focus-within:border-blue-500 overflow-hidden transition">
+            <input
+              type="text"
+              value={baseName}
+              onChange={(e) => setBaseName(e.target.value)}
+              className="flex-1 bg-transparent px-3 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none"
+              placeholder="belge-adi"
+            />
+            <span className="px-3 py-2.5 text-xs font-mono text-[var(--ink-muted)] bg-[var(--surface-hover)] border-l border-[var(--border-subtle)]">
+              .{ext}
+            </span>
+          </div>
+        </label>
+
+        <div className="space-y-1.5">
+          <span className="text-xs text-[var(--ink-secondary)]">Dosya Biçimi</span>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'png', label: 'PNG (Kayıpsız)', icon: ImageIcon },
+                { id: 'jpeg', label: 'JPEG (Fotoğraf)', icon: ImageIcon },
+                { id: 'webp', label: 'WebP (Hafif)', icon: ImageIcon },
+                {
+                  id: 'pdf',
+                  label:
+                    doc.pages.length > 1
+                      ? `PDF (${doc.pages.length} Sayfa)`
+                      : 'PDF Belgesi',
+                  icon: FileText
+                }
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = format === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFormat(opt.id)}
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-medium transition ${
+                    active
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {format === 'pdf' && (
+          <div className="space-y-3 p-3 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)]">
+            <div className="space-y-1.5">
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                PDF Boyutu ve Kalitesi
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPdfQuality('compact')}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-medium transition ${
+                    pdfQuality === 'compact'
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  Küçük Boyut (WhatsApp)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfQuality('high')}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-medium transition ${
+                    pdfQuality === 'high'
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  Yüksek Kalite (Baskı)
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                Hedef Boyut Limiti (e-Devlet / E-posta)
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { label: 'Limitsiz', bytes: null },
+                    { label: '< 2 MB', bytes: 2 * 1024 * 1024 },
+                    { label: '< 5 MB', bytes: 5 * 1024 * 1024 }
+                  ] as const
+                ).map((lim) => (
+                  <button
+                    key={lim.label}
+                    type="button"
+                    onClick={() => setMaxPdfBytes(lim.bytes)}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition ${
+                      maxPdfBytes === lim.bytes
+                        ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                        : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {lim.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer pt-0.5">
+              <span>Aranabilir PDF (OCR metin katmanı ekle)</span>
+              <input
+                type="checkbox"
+                checked={searchablePdf}
+                onChange={(e) => setSearchablePdf(e.target.checked)}
+                className="w-4 h-4 accent-blue-500 rounded"
+              />
+            </label>
+
+            {doc.pages.length > 1 && (
+              <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
+                <span className="text-[11px] text-[var(--ink-muted)]">Sayfa Kapsamı</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPageScope('all')}
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium transition ${
+                      pageScope === 'all'
+                        ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                        : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    Tüm Sayfalar ({doc.pages.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPageScope('current')}
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium transition ${
+                      pageScope === 'current'
+                        ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                        : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    Sadece Sayfa {doc.activePageIndex + 1}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] text-[var(--ink-muted)]">Saklama Konumu</p>
+            <p className="text-xs font-medium text-[var(--ink-primary)] truncate mt-0.5">
+              {storageFolderName
+                ? `Klasör: ${storageFolderName}`
+                : canPickFolder
+                ? 'Varsayılan İndirilenler + Geçmiş'
+                : 'Cihaz Arşivi + İndir / Paylaş'}
+            </p>
+          </div>
+          {canPickFolder && (
+            <button
+              type="button"
+              onClick={onChooseFolder}
+              className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] text-xs text-[var(--ink-primary)] font-medium transition"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              Değiştir
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSave(buildOpts())}
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] font-semibold text-sm hover:bg-[var(--btn-primary-hover)] transition disabled:opacity-45"
+          >
+            <Download className="w-4 h-4" />
+            {busy ? 'Kaydediliyor...' : 'Cihaza Kaydet'}
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onShare(buildOpts())}
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] font-medium text-sm transition disabled:opacity-45"
+          >
+            <Share2 className="w-4 h-4" />
+            Paylaş
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              const ok = await onCopyImageToClipboard();
+              if (ok) {
+                setCopiedImg(true);
+                setTimeout(() => setCopiedImg(false), 2000);
+              }
+            }}
+            className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition"
+          >
+            {copiedImg ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedImg ? 'Panoya Kopyalandı' : 'Görseli Kopyala'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              onClose();
+              onPrint();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Yazdır
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

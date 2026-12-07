@@ -1,0 +1,258 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Check, ImagePlus, Layers, RefreshCw, Trash2, X } from 'lucide-react';
+
+interface CameraModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCapture: (dataUrl: string, fileName: string) => void;
+  onCaptureMultiPage: (dataUrls: string[], fileName: string) => void;
+  onFallbackFilePick: () => void;
+}
+
+export const CameraModal: React.FC<CameraModalProps> = ({
+  open,
+  onClose,
+  onCapture,
+  onCaptureMultiPage,
+  onFallbackFilePick
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [multiPageMode, setMultiPageMode] = useState(false);
+  const [capturedPages, setCapturedPages] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setCapturedPages([]);
+      return;
+    }
+
+    let cancelled = false;
+    setError(null);
+    setReady(false);
+
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError(
+          'Bu tarayıcıda canlı kamera açılamıyor. Telefonun kendi kamera uygulamasını kullanabilirsiniz.'
+        );
+        return;
+      }
+      try {
+        // Request up to 4K (3840x2160) so small document typography captures razor-sharp!
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 3840 },
+            height: { ideal: 2160 }
+          },
+          audio: false
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+          setReady(true);
+        }
+      } catch {
+        setError(
+          'Kamera izni verilmedi veya cihazda kamera bulunamadı. Dilerseniz telefonun kamera seçicisinden fotoğraf çekebilirsiniz.'
+        );
+      }
+    }
+
+    startCamera();
+
+    return () => {
+      cancelled = true;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, [open, facingMode]);
+
+  if (!open) return null;
+
+  const handleSnap = () => {
+    const video = videoRef.current;
+    if (!video || !ready) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1920;
+    canvas.height = video.videoHeight || 1080;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+
+    if (multiPageMode) {
+      setCapturedPages((prev) => [...prev, dataUrl]);
+    } else {
+      onCapture(dataUrl, `Kamera-${stamp}.jpg`);
+    }
+  };
+
+  const handleFinishMultiPage = () => {
+    if (capturedPages.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    if (capturedPages.length === 1) {
+      onCapture(capturedPages[0], `Kamera-${stamp}.jpg`);
+    } else {
+      onCaptureMultiPage(capturedPages, `Tarama-${stamp}.pdf`);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0b0b0e] text-zinc-100">
+      <div className="safe-pt flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#121216]">
+        <div className="flex items-center gap-3">
+          <span className="font-semibold text-sm">Kamerayla Belge Çek</span>
+          <button
+            type="button"
+            onClick={() => setMultiPageMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+              multiPageMode
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>{multiPageMode ? 'Çoklu Sayfa (PDF)' : 'Tek Sayfa'}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+          aria-label="Kapat"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="relative flex-1 flex items-center justify-center overflow-hidden bg-black">
+        {error ? (
+          <div className="max-w-sm text-center px-6 space-y-4">
+            <p className="text-zinc-400 text-sm leading-relaxed">{error}</p>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onFallbackFilePick();
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-100 text-zinc-950 text-sm font-semibold hover:bg-white transition"
+            >
+              <ImagePlus className="w-4 h-4" />
+              Cihaz Kamerası / Galeriden Seç
+            </button>
+          </div>
+        ) : (
+          <>
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="w-full h-full object-contain"
+            />
+            <div className="pointer-events-none absolute inset-6 sm:inset-12 border border-dashed border-white/40 rounded-xl">
+              <span className="absolute -top-7 left-1/2 -translate-x-1/2 text-xs bg-black/75 px-3 py-1 rounded-md text-zinc-200 whitespace-nowrap">
+                {multiPageMode
+                  ? `Sayfa ${capturedPages.length + 1} çekiliyor — art arda çekip tek PDF yapın`
+                  : 'Belgeyi çerçeve içine düz yerleştirin'}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Multi-page thumbnail tray */}
+      {multiPageMode && capturedPages.length > 0 && (
+        <div className="bg-[#16161c] border-t border-white/[0.08] px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 overflow-x-auto">
+            {capturedPages.map((url, idx) => (
+              <div key={idx} className="relative shrink-0">
+                <img
+                  src={url}
+                  alt={`Sayfa ${idx + 1}`}
+                  className="w-11 h-14 object-cover rounded border border-white/20"
+                />
+                <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/80 text-[9px] font-semibold">
+                  {idx + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCapturedPages((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center"
+                  aria-label="Sayfayı sil"
+                >
+                  <Trash2 className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleFinishMultiPage}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-white text-xs font-semibold transition"
+          >
+            <Check className="w-4 h-4" />
+            Tamamla ({capturedPages.length} Syf)
+          </button>
+        </div>
+      )}
+
+      {!error && (
+        <div className="safe-pb flex items-center justify-around px-6 py-4 bg-[#121216] border-t border-white/[0.08]">
+          <button
+            type="button"
+            onClick={() =>
+              setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))
+            }
+            className="flex flex-col items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition"
+          >
+            <span className="p-3 rounded-full bg-white/[0.07]">
+              <RefreshCw className="w-4 h-4" />
+            </span>
+            Çevir
+          </button>
+
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={handleSnap}
+            className="w-16 h-16 rounded-full bg-zinc-100 border-4 border-zinc-400 flex items-center justify-center active:scale-95 transition disabled:opacity-35 shadow-[0_6px_20px_rgba(0,0,0,0.6)]"
+            aria-label="Fotoğraf Çek"
+          >
+            <Camera className="w-6 h-6 text-zinc-950" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onFallbackFilePick();
+            }}
+            className="flex flex-col items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition"
+          >
+            <span className="p-3 rounded-full bg-white/[0.07]">
+              <ImagePlus className="w-4 h-4" />
+            </span>
+            Sistem Kamerası
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

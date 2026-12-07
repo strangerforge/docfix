@@ -1,0 +1,26 @@
+# Ortam ve gizli anahtarlar
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+.shiply.json
+
+# Paket ve sanal ortamlar
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Derleme, deploy ve geçici dosyalar
+.next/
+out/
+dist/
+build/
+.netlify/
+.vercel/
+*.tsbuildinfo
+*.log
+*.zip

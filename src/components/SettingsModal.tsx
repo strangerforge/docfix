@@ -1,0 +1,249 @@
+import React from 'react';
+import {
+  Download,
+  FolderOpen,
+  Moon,
+  Sun,
+  Trash2,
+  X
+} from 'lucide-react';
+import { AppSettings, AutoScanMode, OcrLanguage } from '../types';
+import { supportsLocalFolderPicker } from '../storage/archiveDb';
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: AppSettings;
+  canInstallPwa: boolean;
+  onInstallPwa: () => void;
+  onChange: (next: AppSettings) => void;
+  onChooseFolder: () => Promise<void>;
+  onClearFolder: () => Promise<void>;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  settings,
+  canInstallPwa,
+  onInstallPwa,
+  onChange,
+  onChooseFolder,
+  onClearFolder,
+  onClose
+}) => {
+  if (!open) return null;
+
+  const canPickFolder = supportsLocalFolderPicker();
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ayarlar"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4"
+    >
+      <div className="w-full sm:max-w-lg bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-t-2xl sm:rounded-2xl max-h-[88vh] flex flex-col shadow-[var(--shadow-popover)] animate-sheet-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
+          <h3 className="text-base font-semibold text-[var(--ink-primary)]">Ayarlar</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition"
+            aria-label="Kapat"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-6 safe-pb">
+          {/* Theme */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">Görünüm</h4>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, theme: 'dark' })}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.theme === 'dark'
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                Koyu Mod
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, theme: 'light' })}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.theme === 'light'
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                Açık Mod
+              </button>
+            </div>
+          </div>
+
+          {/* Default AutoScan Mode */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              Otomatik Düzelt Varsayılan Modu
+            </h4>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'color', label: 'Renkli Belge' },
+                  { id: 'bw', label: 'Siyah-Beyaz' },
+                  { id: 'soft', label: 'Gölge Sil' }
+                ] as Array<{ id: AutoScanMode; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, autoScanMode: opt.id })}
+                  className={`py-2.5 px-2 rounded-xl border text-xs font-medium transition ${
+                    settings.autoScanMode === opt.id
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* OCR Language */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              Metin Algılama (OCR) Dili
+            </h4>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'tur+eng', label: 'Türkçe + İngilizce' },
+                  { id: 'tur', label: 'Sadece Türkçe' },
+                  { id: 'eng', label: 'Sadece İngilizce' }
+                ] as Array<{ id: OcrLanguage; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, ocrLanguage: opt.id })}
+                  className={`py-2.5 px-2 rounded-xl border text-xs font-medium transition ${
+                    settings.ocrLanguage === opt.id
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Selection Granularity */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              Metin Seçim Şekli
+            </h4>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, ocrGranularity: 'line' })}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.ocrGranularity === 'line'
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                Satır / İfade Bazlı
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, ocrGranularity: 'word' })}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.ocrGranularity === 'word'
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                Tek Tek Kelime Bazlı
+              </button>
+            </div>
+          </div>
+
+          {/* Local Save Folder */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              Yerel Saklama Konumu
+            </h4>
+            <div className="p-3.5 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] space-y-2.5">
+              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                {settings.storageFolderName
+                  ? `Aktif klasör: ${settings.storageFolderName}`
+                  : canPickFolder
+                  ? 'Henüz özel klasör seçilmedi (İndirilenler + Uygulama Arşivi kullanılır).'
+                  : 'Bu mobil tarayıcıda dosyalar cihaz içi uygulama arşivinde tutulur ve Kaydet / Paylaş menüsüyle aktarılır.'}
+              </p>
+              {canPickFolder && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onChooseFolder}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold hover:bg-[var(--btn-primary-hover)] transition"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    {settings.storageFolderName ? 'Klasörü Değiştir' : 'Klasör Seç'}
+                  </button>
+                  {settings.storageFolderName && (
+                    <button
+                      type="button"
+                      onClick={onClearFolder}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] text-[var(--ink-secondary)] text-xs hover:text-[var(--ink-primary)] transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Varsayılana Dön
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* PWA Install */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              Cihaza Uygulama Olarak Kur (PWA)
+            </h4>
+            <div className="p-3.5 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)]">
+              {canInstallPwa ? (
+                <button
+                  type="button"
+                  onClick={onInstallPwa}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold hover:bg-[var(--btn-primary-hover)] transition"
+                >
+                  <Download className="w-4 h-4" />
+                  Ana Ekrana / Masaüstüne Kur
+                </button>
+              ) : (
+                <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                  Telefonda kurmak için tarayıcı menüsünden{' '}
+                  <strong className="text-[var(--ink-primary)]">“Ana Ekrana Ekle”</strong>,
+                  bilgisayarda ise adres çubuğundaki{' '}
+                  <strong className="text-[var(--ink-primary)]">“Yükle”</strong> simgesini kullanabilirsiniz.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
