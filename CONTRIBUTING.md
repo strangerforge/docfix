@@ -22,6 +22,6 @@ npm run build
 ## Guidelines
 
 - Keep `strict` TypeScript clean (avoid `any`).
-- Never introduce `document.write`, `innerHTML`, `dangerouslySetInnerHTML`, `eval`, or hardcoded API keys.
+- Never introduce `document.write`, `innerHTML`, `dangerouslySetInnerHTML`, `eval`, or hardcoded secrets.
 - Never commit personal documents, real PII, or credentials in fixtures or tests.
 - Add unit tests under `src/engine/__tests__/` for engine changes.

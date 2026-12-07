@@ -24,7 +24,7 @@
 
 ## Overview
 
-**DocFix** is a 100% client-side Progressive Web App built for cleaning up, redacting, annotating, and exporting photographed documents and PDFs—**entirely on your own device, offline, with zero external APIs**.
+**DocFix** is a 100% client-side Progressive Web App built for cleaning up, redacting, annotating, and exporting photographed documents and PDFs—**entirely on your own device and completely offline**.
 
 It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), pixel-level **inpainting**, **font/style analysis**, **document edge detection & perspective correction**, **privacy redaction**, **signatures & stamps**, and **PDF export** without requiring an account, backend server, or cloud storage.
 
@@ -40,9 +40,9 @@ It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), pix
 
 ## Privacy & Security
 
-- **100% local-only by design:** Documents never leave your browser—there is no cloud AI, no external API integration, and no API key storage.
+- **100% local-only by design:** Documents never leave your browser—all processing runs strictly on your own device.
 - **Zero backend, zero accounts, zero telemetry:** No sign-up, no analytics, no remote file uploads.
-- **Hardened client & PWA surface:** Strict Content-Security-Policy (`vercel.json`) with no external AI/API hosts, zero `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, same-origin + MIME + 50 MiB size validation in the Share Target service worker, and automated security regression tests (`tests/security.test.mjs`).
+- **Hardened client & PWA surface:** Strict Content-Security-Policy (`vercel.json`), zero `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, same-origin + MIME + 50 MiB size validation in the Share Target service worker, and automated security regression tests (`tests/security.test.mjs`).
 
 See [SECURITY.md](./SECURITY.md) for vulnerability reporting and security scope.
 

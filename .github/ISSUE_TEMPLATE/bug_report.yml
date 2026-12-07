@@ -6,7 +6,7 @@ body:
     id: summary
     attributes:
       label: What happened?
-      description: Describe the issue clearly. Do not upload real personal documents or API keys.
+      description: Describe the issue clearly. Do not upload real personal documents.
     validations:
       required: true
   - type: textarea

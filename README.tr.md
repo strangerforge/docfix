@@ -24,7 +24,7 @@
 
 ## Genel Bakış
 
-**DocFix**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda, internetsiz ve sıfır harici API ile** temizlemek, hassas alanları sansürlemek, işaretlemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
+**DocFix**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, hassas alanları sansürlemek, işaretlemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
 
 Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), piksel tabanlı **inpainting**, **yazı stili analizi**, **otomatik belge tarama / perspektif düzeltme**, **gizlilik sansürleme (redaction)**, **imza/kaşe** ve **PDF dışa aktarma** araçlarını bir araya getirir.
 
@@ -40,9 +40,9 @@ Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesserac
 
 ## Gizlilik ve Güvenlik
 
-- **Tasarım gereği %100 yerel:** Belgeler hiçbir koşulda tarayıcınızdan dışarı gönderilmez; bulut yapay zeka entegrasyonu, harici API bağlantısı veya API anahtarı saklama bulunmaz.
+- **Tasarım gereği %100 yerel:** Belgeler hiçbir koşulda tarayıcınızdan dışarı gönderilmez; tüm işlemler tamamen cihazınızda gerçekleşir.
 - **Sunucu yok, üyelik yok, telemetri yok:** Kayıt ekranı, analitik takip veya harici dosya yükleme bulunmaz.
-- **Sertleştirilmiş istemci yüzeyi:** Harici AI/API adreslerine izin vermeyen sıkı Content-Security-Policy (`vercel.json`), sıfır `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, Share Target servis çalışanında origin + MIME + 50 MiB boyut kontrolü ve otomatik güvenlik testleri (`tests/security.test.mjs`).
+- **Sertleştirilmiş istemci yüzeyi:** Sıkı Content-Security-Policy (`vercel.json`), sıfır `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, Share Target servis çalışanında origin + MIME + 50 MiB boyut kontrolü ve otomatik güvenlik testleri (`tests/security.test.mjs`).
 
 Güvenlik politikası için bkz. [SECURITY.md](./SECURITY.md).
 
