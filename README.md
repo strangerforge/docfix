@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+  <a href="https://belgemetin.vercel.app"><img src="https://img.shields.io/badge/Live%20App-belgemetin.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="Open DocFix Live PWA" /></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mode-Offline--First%20PWA-10B981.svg" alt="Offline-First PWA" />
 </p>
 
@@ -87,6 +91,12 @@ docfix/
 ---
 
 ## Quick Start
+
+### Use Online (PWA)
+
+Open **[belgemetin.vercel.app](https://belgemetin.vercel.app)** in any modern browser—or install it as a desktop/mobile PWA for 100% offline use after the initial load.
+
+### Local Development
 
 ```bash
 git clone https://github.com/strangerforge/docfix.git

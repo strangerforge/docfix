@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+  <a href="https://belgemetin.vercel.app"><img src="https://img.shields.io/badge/Canl%C4%B1%20Uygulama-belgemetin.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="DocFix Canlı PWA Uygulaması" /></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="Lisans: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mod-%C3%87evrimd%C4%B1%C5%9F%C4%B1%20PWA-10B981.svg" alt="Çevrimdışı PWA" />
 </p>
 
@@ -87,6 +91,12 @@ docfix/
 ---
 
 ## Hızlı Başlangıç
+
+### Tarayıcıda Kullan (PWA)
+
+Doğrudan **[belgemetin.vercel.app](https://belgemetin.vercel.app)** adresini açın — dilerseniz masaüstü veya mobil cihazınıza PWA olarak yükleyip ilk açılıştan sonra %100 çevrimdışı kullanın.
+
+### Yerel Geliştirme
 
 ```bash
 git clone https://github.com/strangerforge/docfix.git
