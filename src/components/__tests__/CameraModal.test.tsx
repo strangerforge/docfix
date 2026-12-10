@@ -425,6 +425,7 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Fotoğraf Çek"]')!.click();
+      await new Promise((r) => setTimeout(r, 30));
     });
     expect(enhanceMock).toHaveBeenCalledTimes(1);
     expect(enhanceMock.mock.calls[0][1]).toEqual({ mode: 'bw' });
