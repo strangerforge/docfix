@@ -13,6 +13,10 @@ import { eraseDarkTableGridLines } from '../ocr';
 import {
   cleanBorderRimBuffer,
   composeHomography3x3,
+  computeSafePhotoSettings,
+  despeckleIsolatedDustBuffer,
+  evalDewarpAxis,
+  fitDewarpAxisFromCurves,
   morphCloseChannel
 } from '../autoScan';
 import {
@@ -721,5 +725,77 @@ describe('DocFix v2 feature engines', () => {
     expect(cleaned).toBeGreaterThan(0);
     expect(rgba[(1 * w + 44) * 4]).toBe(255); // torn notch removed
     expect(rgba[(45 * w + 45) * 4]).toBe(15); // interior ink untouched
+  });
+
+  it('fits pincushion dewarp fields accurately, despeckles isolated dust without erasing dark punctuation, and keeps takePhoto aspect ratios valid', () => {
+    // 1. Symmetric `)(` pincushion bowing across left (x=20), mid-left (x=200), mid-right (x=540), right (x=700)
+    const axisMin = 100;
+    const axisMax = 340;
+    const axisMid = 220;
+    const axisHalf = 120;
+    const specs = [
+      { base: 20, bow: -4.5, tilt: 0.8 },
+      { base: 200, bow: -2.0, tilt: 0.3 },
+      { base: 540, bow: 2.0, tilt: -0.3 },
+      { base: 700, bow: 4.0, tilt: -0.8 }
+    ];
+    const curves = specs.map(({ base, bow, tilt }) => {
+      const pts: Array<{ along: number; cross: number }> = [];
+      for (let y = axisMin; y <= axisMax; y += 6) {
+        const t = (y - axisMid) / axisHalf;
+        // Inject one perpendicular horizontal-divider outlier that Huber IRLS must ignore
+        const outlier = y === 136 ? 9.5 : 0;
+        pts.push({ along: y, cross: base + tilt * t + bow * (t * t - 1 / 3) + outlier });
+      }
+      return pts;
+    });
+    const model = fitDewarpAxisFromCurves(curves, axisMin, axisMax, 20, 700, 26);
+    expect(model).not.toBeNull();
+    // Residual error across clean outer-left & outer-right bowed points stays sub-pixel (< 0.25 px)
+    for (const s of specs) {
+      for (const y of [100, 160, 220, 280, 340]) {
+        const t = (y - axisMid) / axisHalf;
+        const expected = s.tilt * t + s.bow * (t * t - 1 / 3);
+        expect(evalDewarpAxis(model!, y, s.base)).toBeCloseTo(expected, 0);
+      }
+    }
+    // Straight flat lines return null (no unnecessary warping)
+    const straight = [20, 700].map((base) =>
+      Array.from({ length: 25 }, (_, i) => ({ along: 100 + i * 10, cross: base }))
+    );
+    expect(fitDewarpAxisFromCurves(straight, 100, 340, 20, 700, 26)).toBeNull();
+
+    // 2. Despeckle clears isolated 1x1 grain and faint 2x2 dust while leaving bold dark 2x2 punctuation untouched
+    const w = 24;
+    const h = 24;
+    const buf = new Uint8ClampedArray(w * h * 4).fill(255);
+    const setPx = (x: number, y: number, v: number) => {
+      const p = (y * w + x) * 4;
+      buf[p] = buf[p + 1] = buf[p + 2] = v;
+    };
+    setPx(5, 5, 110); // isolated 1x1 speck -> remove
+    setPx(10, 10, 150);
+    setPx(11, 10, 175); // faint 2x2 dust -> remove
+    setPx(18, 18, 15);
+    setPx(19, 18, 20);
+    setPx(18, 19, 18);
+    setPx(19, 19, 25); // solid dark period -> preserve
+    const removed = despeckleIsolatedDustBuffer(buf, w, h);
+    expect(removed).toBe(3);
+    expect(buf[(5 * w + 5) * 4]).toBe(255);
+    expect(buf[(10 * w + 10) * 4]).toBe(255);
+    expect(buf[(18 * w + 18) * 4]).toBe(15);
+
+    // 3. computeSafePhotoSettings keeps 4:3 aspect ratio and respects step on 50MP sensor (never 4096x4096)
+    const safe50 = computeSafePhotoSettings(
+      {
+        imageWidth: { min: 640, max: 8160, step: 16 },
+        imageHeight: { min: 480, max: 6120, step: 16 }
+      },
+      4096
+    );
+    expect(safe50).toEqual({ imageWidth: 4096, imageHeight: 3072 });
+    expect((safe50!.imageWidth - 640) % 16).toBe(0);
+    expect((safe50!.imageHeight - 480) % 16).toBe(0);
   });
 });

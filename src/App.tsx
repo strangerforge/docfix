@@ -266,6 +266,7 @@ export default function App() {
     pageIndex: number;
     preFixDataUrl: string;
     preFixOriginalDataUrl: string;
+    appliedDataUrl: string;
     cropped: boolean;
   } | null>(null);
   const [autoMenuOpen, setAutoMenuOpen] = useState(false);
@@ -315,6 +316,7 @@ export default function App() {
       pageIndex: number;
       preFixDataUrl: string;
       preFixOriginalDataUrl: string;
+      appliedDataUrl: string;
       cropped: boolean;
     };
   } | null>(null);
@@ -593,7 +595,17 @@ export default function App() {
   );
 
   const openImageDataUrl = useCallback(
-    async (dataUrl: string, name: string, mimeType: string = 'image/png') => {
+    async (
+      dataUrl: string,
+      name: string,
+      mimeType: string = 'image/png',
+      initialAutoFix?: {
+        preFixDataUrl: string;
+        preFixOriginalDataUrl: string;
+        syncedOriginalDataUrl?: string;
+        cropped: boolean;
+      }
+    ) => {
       const img = await loadImage(dataUrl);
       const maxEdge = 2800;
       let finalUrl = dataUrl;
@@ -609,6 +621,8 @@ export default function App() {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, width, height);
           finalUrl = canvas.toDataURL('image/png');
         }
@@ -622,7 +636,7 @@ export default function App() {
         pages: [
           {
             index: 0,
-            originalDataUrl: finalUrl,
+            originalDataUrl: initialAutoFix?.syncedOriginalDataUrl ?? finalUrl,
             currentDataUrl: finalUrl,
             width,
             height,
@@ -642,7 +656,17 @@ export default function App() {
       setToolMode('select');
       setShowFiltersPanel(false);
       setAdjustments(DEFAULT_ADJUSTMENTS);
-      setAutoFixNotice(null);
+      setAutoFixNotice(
+        initialAutoFix
+          ? {
+              pageIndex: 0,
+              preFixDataUrl: initialAutoFix.preFixDataUrl,
+              preFixOriginalDataUrl: initialAutoFix.preFixOriginalDataUrl,
+              appliedDataUrl: finalUrl,
+              cropped: initialAutoFix.cropped
+            }
+          : null
+      );
       setActiveStamp(null);
       setIsDirty(false);
 
@@ -1413,8 +1437,18 @@ export default function App() {
     setEditingStyle(null);
     setSelectedRegionId(null);
     setToolMode('select');
-    const preFixUrl = source?.url ?? activePage.currentDataUrl;
-    const preFixOriginal = source?.original ?? activePage.originalDataUrl;
+    // Re-running "Otomatik Düzelt" on an unmodified auto-scanned page always re-processes from the
+    // raw pre-fix photo so edges, double table borders, and punctuation never suffer double processing.
+    const reusableSource =
+      !source &&
+      autoFixNotice &&
+      autoFixNotice.pageIndex === activePage.index &&
+      autoFixNotice.appliedDataUrl === activePage.currentDataUrl
+        ? autoFixNotice
+        : null;
+    const preFixUrl = source?.url ?? reusableSource?.preFixDataUrl ?? activePage.currentDataUrl;
+    const preFixOriginal =
+      source?.original ?? reusableSource?.preFixOriginalDataUrl ?? activePage.originalDataUrl;
     notify('Belge otomatik düzeltiliyor...');
     try {
       const snap = await makeSnapshot(activePage, 'Otomatik Düzelt');
@@ -1435,6 +1469,7 @@ export default function App() {
         pageIndex: activePage.index,
         preFixDataUrl: preFixUrl,
         preFixOriginalDataUrl: preFixOriginal,
+        appliedDataUrl: res.dataUrl,
         cropped: res.cropped
       });
       notify(
@@ -1831,7 +1866,12 @@ export default function App() {
     setIsDirty(true);
   };
 
-  const handleCameraCapture = async (dataUrl: string, name: string) => {
+  const handleCameraCapture = async (
+    dataUrl: string,
+    name: string,
+    rawOriginalDataUrl?: string,
+    autoCropped?: boolean
+  ) => {
     setCameraOpen(false);
     if (cameraAppendMode && doc) {
       setCameraAppendMode(false);
@@ -1841,7 +1881,31 @@ export default function App() {
       runOcrForPage(pages[0].currentDataUrl, firstIdx);
       return;
     }
-    openImageDataUrl(dataUrl, name, 'image/jpeg');
+    const isPng = dataUrl.startsWith('data:image/png') || name.toLowerCase().endsWith('.png');
+    openImageDataUrl(
+      dataUrl,
+      name,
+      isPng ? 'image/png' : 'image/jpeg',
+      rawOriginalDataUrl
+        ? {
+            preFixDataUrl: rawOriginalDataUrl,
+            preFixOriginalDataUrl: rawOriginalDataUrl,
+            cropped: Boolean(autoCropped)
+          }
+        : undefined
+    );
+  };
+
+  const handleOpenPrimaryCamera = () => {
+    // On mobile phones, the native camera app enables full hardware resolution, PDAF autofocus,
+    // OIS multi-frame HDR, and factory ISP lens-distortion correction (which WebRTC disables).
+    const isMobile =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile && nativeCameraInputRef.current) {
+      nativeCameraInputRef.current.click();
+      return;
+    }
+    setCameraOpen(true);
   };
 
   const handleCameraCaptureMulti = async (dataUrls: string[], name: string) => {
@@ -3168,20 +3232,54 @@ export default function App() {
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) {
-            if (cameraAppendMode && doc) {
-              setCameraAppendMode(false);
+            setActionBusy(true);
+            notify('Kamera fotoğrafı tam çözünürlükte temizleniyor...');
+            try {
+              const rawUrl = await readFileAsDataUrl(f);
+              let finalUrl = rawUrl;
+              let syncedOriginal: string | undefined;
+              let autoCropped = false;
+              let cleanedOk = false;
               try {
-                const url = await readFileAsDataUrl(f);
-                const pages = await dataUrlsToPages([url]);
+                // Warp & clean directly from full-sensor native photo in a single pass
+                const cleaned = await autoEnhanceDocumentDataUrl(rawUrl, {
+                  mode: settings.autoScanMode,
+                  originalToSyncDataUrl: rawUrl
+                });
+                finalUrl = cleaned.dataUrl;
+                syncedOriginal = cleaned.syncedOriginalDataUrl;
+                autoCropped = cleaned.cropped;
+                cleanedOk = true;
+              } catch {
+                // Fall back gracefully to raw captured photo
+              }
+              if (cameraAppendMode && doc) {
+                setCameraAppendMode(false);
+                const pages = await dataUrlsToPages([finalUrl]);
                 const firstIdx = doc.pages.length;
                 appendPagesToDoc(pages, firstIdx);
-                notify('Kamera fotoğrafı yeni sayfa olarak eklendi.');
+                notify('Kamera fotoğrafı temizlenip yeni sayfa olarak eklendi.');
                 runOcrForPage(pages[0].currentDataUrl, firstIdx);
-              } catch {
-                notify('Kamera fotoğrafı eklenemedi.', 'error');
+              } else {
+                const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+                await openImageDataUrl(
+                  finalUrl,
+                  cleanedOk ? `Kamera-${stamp}.png` : f.name,
+                  cleanedOk ? 'image/png' : f.type || 'image/jpeg',
+                  cleanedOk
+                    ? {
+                        preFixDataUrl: rawUrl,
+                        preFixOriginalDataUrl: rawUrl,
+                        syncedOriginalDataUrl: syncedOriginal,
+                        cropped: autoCropped
+                      }
+                    : undefined
+                );
               }
-            } else {
-              handleFileSelected(f);
+            } catch {
+              notify('Kamera fotoğrafı okunamadı.', 'error');
+            } finally {
+              setActionBusy(false);
             }
           }
           e.target.value = '';
@@ -3527,7 +3625,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setCameraOpen(true)}
+                  onClick={handleOpenPrimaryCamera}
                   className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] font-medium text-sm transition"
                 >
                   <Camera className="w-4 h-4 text-[var(--ink-secondary)]" />

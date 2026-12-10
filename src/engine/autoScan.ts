@@ -638,16 +638,279 @@ function computeTargetDimensions(
   };
 }
 
+export interface DewarpAxisModel {
+  axisMid: number;
+  axisHalf: number;
+  crossMid: number;
+  crossHalf: number;
+  /** dx (or dy) = (a1 + b1 * nCross) * t + (a2 + b2 * nCross) * (t^2 - 1/3) */
+  a1: number;
+  b1: number;
+  a2: number;
+  b2: number;
+  maxShift: number;
+}
+
+export interface ContentDewarpField {
+  x?: DewarpAxisModel;
+  y?: DewarpAxisModel;
+}
+
+function softClampNorm(t: number, limit: number = 1.18): number {
+  const abs = Math.abs(t);
+  if (abs <= 1) return t;
+  const excess = abs - 1;
+  const margin = limit - 1;
+  return (t < 0 ? -1 : 1) * (1 + margin * Math.tanh(excess / margin));
+}
+
+export function evalDewarpAxis(
+  model: DewarpAxisModel,
+  alongCoord: number,
+  crossCoord: number
+): number {
+  const t = softClampNorm((alongCoord - model.axisMid) / Math.max(1, model.axisHalf));
+  const nc = softClampNorm((crossCoord - model.crossMid) / Math.max(1, model.crossHalf), 1.12);
+  const p2 = t * t - 1 / 3;
+  const shift = (model.a1 + model.b1 * nc) * t + (model.a2 + model.b2 * nc) * p2;
+  if (shift > model.maxShift) return model.maxShift;
+  if (shift < -model.maxShift) return -model.maxShift;
+  return shift;
+}
+
+function solveSmallLinearSystem(mat: number[][], rhs: number[]): number[] | null {
+  const n = rhs.length;
+  const A = mat.map((r) => r.slice());
+  const b = rhs.slice();
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(A[row][col]) > Math.abs(A[pivot][col])) pivot = row;
+    }
+    if (Math.abs(A[pivot][col]) < 1e-9) return null;
+    [A[col], A[pivot]] = [A[pivot], A[col]];
+    [b[col], b[pivot]] = [b[pivot], b[col]];
+    const div = A[col][col];
+    for (let j = col; j < n; j++) A[col][j] /= div;
+    b[col] /= div;
+    for (let row = 0; row < n; row++) {
+      if (row === col) continue;
+      const f = A[row][col];
+      for (let j = col; j < n; j++) A[row][j] -= f * A[col][j];
+      b[row] -= f * b[col];
+    }
+  }
+  return b;
+}
+
 /**
- * Warps a source image into `dstW x dstH` via a single 3x3 homography using
- * Catmull-Rom bicubic interpolation for crisp, sharp typography and table lines.
+ * Fits a smooth 4-DOF bilinear-quadratic dewarp surface from traced curved table/border lines
+ * using iteratively reweighted least squares (Huber loss). Eliminates residual tilt,
+ * trapezoidal keystone, pincushion/barrel lens curvature, and gentle paper bowing.
+ */
+export function fitDewarpAxisFromCurves(
+  curves: Array<Array<{ along: number; cross: number }>>,
+  axisMin: number,
+  axisMax: number,
+  crossMin: number,
+  crossMax: number,
+  maxShift: number,
+  minPeakShift: number = 0.55
+): DewarpAxisModel | null {
+  const axisSpan = axisMax - axisMin;
+  const crossSpan = crossMax - crossMin;
+  if (axisSpan < 36 || crossSpan < 24) return null;
+  const axisMid = (axisMin + axisMax) / 2;
+  const axisHalf = axisSpan / 2;
+  const crossMid = (crossMin + crossMax) / 2;
+  const crossHalf = crossSpan / 2;
+
+  interface ValidCurve {
+    refCross: number;
+    pts: Array<{ t: number; delta: number }>;
+  }
+  const valid: ValidCurve[] = [];
+
+  for (const raw of curves) {
+    if (raw.length < 14) continue;
+    const sampleT = raw.map((p) => (p.along - axisMid) / axisHalf);
+    const sampleC = raw.map((p) => p.cross);
+    const wts = new Float64Array(raw.length).fill(1);
+    let coeffs: number[] | null = null;
+    const huberDelta = 0.65;
+
+    for (let iter = 0; iter < 6; iter++) {
+      const M = [
+        [0, 0, 0],
+        [0, 0, 0],
+        [0, 0, 0]
+      ];
+      const rhs = [0, 0, 0];
+      for (let i = 0; i < raw.length; i++) {
+        const w = wts[i];
+        const t = sampleT[i];
+        const p2 = t * t - 1 / 3;
+        const b = [1, t, p2];
+        const y = sampleC[i];
+        for (let r = 0; r < 3; r++) {
+          rhs[r] += w * b[r] * y;
+          for (let c = 0; c < 3; c++) M[r][c] += w * b[r] * b[c];
+        }
+      }
+      M[1][1] += 1e-4;
+      M[2][2] += 1e-4;
+      coeffs = solveSmallLinearSystem(M, rhs);
+      if (!coeffs) break;
+      for (let i = 0; i < raw.length; i++) {
+        const t = sampleT[i];
+        const pred = coeffs[0] + coeffs[1] * t + coeffs[2] * (t * t - 1 / 3);
+        const err = Math.abs(sampleC[i] - pred);
+        wts[i] = err <= huberDelta ? 1 : huberDelta / err;
+      }
+    }
+    if (!coeffs) continue;
+    const [c0, c1, c2] = coeffs;
+    if (Math.abs(c1) > maxShift * 1.15 || Math.abs(c2) > maxShift * 1.15) continue;
+
+    const inliers: Array<{ t: number; delta: number }> = [];
+    let sqErr = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const t = sampleT[i];
+      const pred = c0 + c1 * t + c2 * (t * t - 1 / 3);
+      const err = sampleC[i] - pred;
+      if (Math.abs(err) <= 1.05) {
+        inliers.push({ t, delta: sampleC[i] - c0 });
+        sqErr += err * err;
+      }
+    }
+    const inlierRatio = inliers.length / raw.length;
+    const rms = inliers.length > 0 ? Math.sqrt(sqErr / inliers.length) : Infinity;
+    if (inliers.length >= 12 && inlierRatio >= 0.7 && rms <= 0.78) {
+      valid.push({ refCross: c0, pts: inliers });
+    }
+  }
+
+  if (valid.length === 0) return null;
+
+  let minRef = Infinity;
+  let maxRef = -Infinity;
+  for (const v of valid) {
+    if (v.refCross < minRef) minRef = v.refCross;
+    if (v.refCross > maxRef) maxRef = v.refCross;
+  }
+  const useCrossVariation = valid.length >= 2 && maxRef - minRef >= crossSpan * 0.32;
+  if (!useCrossVariation && valid.length === 1 && valid[0].pts.length < 22) {
+    return null;
+  }
+
+  interface Sample {
+    t: number;
+    nc: number;
+    p2: number;
+    delta: number;
+    baseW: number;
+  }
+  const samples: Sample[] = [];
+  for (const v of valid) {
+    const nc = (v.refCross - crossMid) / crossHalf;
+    // Equalize influence per traced line so short/long spacing cannot drown out outer borders
+    const baseW = 1 / v.pts.length;
+    for (const pt of v.pts) {
+      samples.push({ t: pt.t, nc, p2: pt.t * pt.t - 1 / 3, delta: pt.delta, baseW });
+    }
+  }
+
+  let a1 = 0;
+  let b1 = 0;
+  let a2 = 0;
+  let b2 = 0;
+  const rw = new Float64Array(samples.length).fill(1);
+  const deltaHuber = 0.65;
+
+  for (let iter = 0; iter < 6; iter++) {
+    if (useCrossVariation) {
+      const M = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+      const rhs = [0, 0, 0, 0];
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i];
+        const w = s.baseW * rw[i];
+        const phi = [s.t, s.nc * s.t, s.p2, s.nc * s.p2];
+        for (let r = 0; r < 4; r++) {
+          rhs[r] += w * phi[r] * s.delta;
+          for (let c = 0; c < 4; c++) M[r][c] += w * phi[r] * phi[c];
+        }
+      }
+      const reg = 0.0025;
+      for (let d = 0; d < 4; d++) M[d][d] += reg;
+      const sol = solveSmallLinearSystem(M, rhs);
+      if (!sol) return null;
+      [a1, b1, a2, b2] = sol;
+    } else {
+      const M = [
+        [0, 0],
+        [0, 0]
+      ];
+      const rhs = [0, 0];
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i];
+        const w = s.baseW * rw[i];
+        const phi = [s.t, s.p2];
+        for (let r = 0; r < 2; r++) {
+          rhs[r] += w * phi[r] * s.delta;
+          for (let c = 0; c < 2; c++) M[r][c] += w * phi[r] * phi[c];
+        }
+      }
+      M[0][0] += 0.0025;
+      M[1][1] += 0.0025;
+      const sol = solveSmallLinearSystem(M, rhs);
+      if (!sol) return null;
+      a1 = sol[0];
+      a2 = sol[1];
+      b1 = 0;
+      b2 = 0;
+    }
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const pred = (a1 + b1 * s.nc) * s.t + (a2 + b2 * s.nc) * s.p2;
+      const err = Math.abs(s.delta - pred);
+      rw[i] = err <= deltaHuber ? 1 : deltaHuber / err;
+    }
+  }
+
+  let beforeSq = 0;
+  let afterSq = 0;
+  let wSum = 0;
+  let peakShift = 0;
+  for (const s of samples) {
+    const pred = (a1 + b1 * s.nc) * s.t + (a2 + b2 * s.nc) * s.p2;
+    beforeSq += s.baseW * s.delta * s.delta;
+    const rem = s.delta - pred;
+    afterSq += s.baseW * rem * rem;
+    wSum += s.baseW;
+    if (Math.abs(pred) > peakShift) peakShift = Math.abs(pred);
+  }
+  const beforeRms = Math.sqrt(beforeSq / Math.max(1e-9, wSum));
+  const afterRms = Math.sqrt(afterSq / Math.max(1e-9, wSum));
+
+  if (peakShift < minPeakShift || peakShift > maxShift * 1.15) return null;
+  if (afterRms >= beforeRms * 0.84) return null;
+
+  return { axisMid, axisHalf, crossMid, crossHalf, a1, b1, a2, b2, maxShift };
+}
+
+/**
+ * Warps a source image into `dstW x dstH` via a single 3x3 homography (plus optional
+ * smooth non-linear dewarp field) using Catmull-Rom bicubic interpolation for crisp,
+ * geometrically straight typography and table lines with zero double-resampling blur.
  */
 function warpWithHomographyBicubic(
   img: HTMLImageElement,
   H: Float64Array,
   dstW: number,
   dstH: number,
-  oobFill: [number, number, number] = [255, 255, 255]
+  oobFill: [number, number, number] = [255, 255, 255],
+  dewarp?: ContentDewarpField | null
 ): HTMLCanvasElement {
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = img.naturalWidth;
@@ -680,6 +943,9 @@ function warpWithHomographyBicubic(
   const fg = oobFill[1];
   const fb = oobFill[2];
 
+  const dewarpX = dewarp?.x ?? null;
+  const dewarpY = dewarp?.y ?? null;
+
   for (let v = 0; v < dstH; v++) {
     const vH1 = h1 * v + h2;
     const vH4 = h4 * v + h5;
@@ -687,9 +953,20 @@ function warpWithHomographyBicubic(
     const rowOff = v * dstW;
 
     for (let u = 0; u < dstW; u++) {
-      const denom = h6 * u + vH7;
-      const sx = (h0 * u + vH1) / denom;
-      const sy = (h3 * u + vH4) / denom;
+      let denom: number;
+      let sx: number;
+      let sy: number;
+      if (dewarpX || dewarpY) {
+        const uu = dewarpX ? u + evalDewarpAxis(dewarpX, v, u) : u;
+        const vv = dewarpY ? v + evalDewarpAxis(dewarpY, u, v) : v;
+        denom = h6 * uu + h7 * vv + h8;
+        sx = (h0 * uu + h1 * vv + h2) / denom;
+        sy = (h3 * uu + h4 * vv + h5) / denom;
+      } else {
+        denom = h6 * u + vH7;
+        sx = (h0 * u + vH1) / denom;
+        sy = (h3 * u + vH4) / denom;
+      }
       const dIdx = (rowOff + u) * 4;
 
       if (sx < -0.5 || sx > sw - 0.5 || sy < -0.5 || sy > sh - 0.5) {
@@ -976,13 +1253,97 @@ export function morphCloseChannel(
  * the boundary that stays strictly within the outer rim depth (~2.8% of short edge)
  * is whitened to pure `#FFFFFF`. Returns the number of cleaned pixels.
  */
+/**
+ * Removes isolated single-pixel scanner specks and faint 2x2 JPEG dust clusters surrounded
+ * entirely by pure white paper while keeping bold punctuation (periods, commas, accents) intact.
+ */
+export function despeckleIsolatedDustBuffer(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number
+): number {
+  if (w < 6 || h < 6) return 0;
+  const lum = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    lum[i] = Math.round(0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]);
+  }
+  const whiteThresh = 245;
+  let removed = 0;
+
+  // Pass 1: isolated 1x1 pixels surrounded by 8 pure-white neighbors
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = row + x;
+      if (lum[i] >= whiteThresh) continue;
+      if (
+        lum[i - w - 1] >= whiteThresh &&
+        lum[i - w] >= whiteThresh &&
+        lum[i - w + 1] >= whiteThresh &&
+        lum[i - 1] >= whiteThresh &&
+        lum[i + 1] >= whiteThresh &&
+        lum[i + w - 1] >= whiteThresh &&
+        lum[i + w] >= whiteThresh &&
+        lum[i + w + 1] >= whiteThresh
+      ) {
+        const p = i * 4;
+        rgba[p] = rgba[p + 1] = rgba[p + 2] = 255;
+        lum[i] = 255;
+        removed++;
+      }
+    }
+  }
+
+  // Pass 2: faint isolated 2x2 dust clusters (all 12 outer border pixels pure white & min lum >= 95)
+  for (let y = 1; y < h - 2; y++) {
+    const rM1 = (y - 1) * w;
+    const r0 = y * w;
+    const r1 = (y + 1) * w;
+    const r2 = (y + 2) * w;
+    for (let x = 1; x < w - 2; x++) {
+      const l00 = lum[r0 + x];
+      const l01 = lum[r0 + x + 1];
+      const l10 = lum[r1 + x];
+      const l11 = lum[r1 + x + 1];
+      const minL = Math.min(l00, l01, l10, l11);
+      if (minL >= whiteThresh || minL < 95) continue;
+      if (
+        lum[rM1 + x - 1] >= whiteThresh &&
+        lum[rM1 + x] >= whiteThresh &&
+        lum[rM1 + x + 1] >= whiteThresh &&
+        lum[rM1 + x + 2] >= whiteThresh &&
+        lum[r0 + x - 1] >= whiteThresh &&
+        lum[r0 + x + 2] >= whiteThresh &&
+        lum[r1 + x - 1] >= whiteThresh &&
+        lum[r1 + x + 2] >= whiteThresh &&
+        lum[r2 + x - 1] >= whiteThresh &&
+        lum[r2 + x] >= whiteThresh &&
+        lum[r2 + x + 1] >= whiteThresh &&
+        lum[r2 + x + 2] >= whiteThresh
+      ) {
+        for (const idx of [r0 + x, r0 + x + 1, r1 + x, r1 + x + 1]) {
+          if (lum[idx] < 255) {
+            const p = idx * 4;
+            rgba[p] = rgba[p + 1] = rgba[p + 2] = 255;
+            lum[idx] = 255;
+            removed++;
+          }
+        }
+      }
+    }
+  }
+
+  return removed;
+}
+
 export function cleanBorderRimBuffer(
   rgba: Uint8ClampedArray,
   w: number,
   h: number
 ): number {
   if (w < 20 || h < 20) return 0;
-  const maxDepth = Math.max(8, Math.min(48, Math.round(Math.min(w, h) * 0.028)));
+  const maxDepth = Math.max(8, Math.min(56, Math.round(Math.min(w, h) * 0.032)));
   const visited = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   let cleaned = 0;
@@ -1069,60 +1430,61 @@ export function cleanBorderRimBuffer(
   return cleaned;
 }
 
-/**
- * Estimates a corrective homography `H_refine` (in `dstW x dstH` coordinates)
- * by measuring the true slopes of printed horizontal & vertical borders/text lines
- * via directional-gradient Radon projection on a fast low-res probe warp.
- * Straightens BOTH residual tilt AND trapezoidal keystone perspective so tables
- * become dead-level (0.0°) and perfectly symmetric (90.0°) in a single warp pass.
- */
-function estimateContentRectificationHomography(
+function buildProbeLuminance(
   img: HTMLImageElement,
-  quad: [Point2D, Point2D, Point2D, Point2D] | null,
+  HtoSrc: Float64Array | null,
   dstW: number,
-  dstH: number
-): Float64Array | null {
-  const probeLong = 460;
+  dstH: number,
+  probeLong: number = 720
+): { pw: number; ph: number; scale: number; lum: Float32Array; hWeight: Float32Array; vWeight: Float32Array; cX0: number; cX1: number; cY0: number; cY1: number } | null {
   const scale = Math.min(1, probeLong / Math.max(dstW, dstH));
   const pw = Math.max(80, Math.round(dstW * scale));
   const ph = Math.max(80, Math.round(dstH * scale));
 
-  // Build fast probe canvas warped by initial quad
   const probe = document.createElement('canvas');
   probe.width = pw;
   probe.height = ph;
   const pCtx = probe.getContext('2d', { willReadFrequently: true });
   if (!pCtx) return null;
 
-  if (quad) {
-    const Hprobe = computeHomography(quad, [
-      { x: 0, y: 0 },
-      { x: pw - 1, y: 0 },
-      { x: pw - 1, y: ph - 1 },
-      { x: 0, y: ph - 1 }
-    ]);
-    if (!Hprobe) return null;
-    const srcC = document.createElement('canvas');
-    const srcScale = Math.min(1, 900 / Math.max(img.naturalWidth, img.naturalHeight));
+  if (HtoSrc) {
+    const srcScale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
     const sw = Math.max(80, Math.round(img.naturalWidth * srcScale));
     const sh = Math.max(80, Math.round(img.naturalHeight * srcScale));
+    const srcC = document.createElement('canvas');
     srcC.width = sw;
     srcC.height = sh;
     const sCtx = srcC.getContext('2d', { willReadFrequently: true });
     if (!sCtx) return null;
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
     sCtx.drawImage(img, 0, 0, sw, sh);
     const sData = sCtx.getImageData(0, 0, sw, sh).data;
-    const pImg = pCtx.createImageData(pw, ph);
-    const pd = pImg.data;
+    const lum = new Float32Array(pw * ph);
+    const invScale = 1 / scale;
+    const h0 = HtoSrc[0], h1 = HtoSrc[1], h2 = HtoSrc[2];
+    const h3 = HtoSrc[3], h4 = HtoSrc[4], h5 = HtoSrc[5];
+    const h6 = HtoSrc[6], h7 = HtoSrc[7], h8 = HtoSrc[8];
+
     for (let v = 0; v < ph; v++) {
+      const dv = v * invScale;
+      const v1 = h1 * dv + h2;
+      const v4 = h4 * dv + h5;
+      const v7 = h7 * dv + h8;
+      const rowOff = v * pw;
       for (let u = 0; u < pw; u++) {
-        const denom = Hprobe[6] * u + Hprobe[7] * v + Hprobe[8];
-        const sx = ((Hprobe[0] * u + Hprobe[1] * v + Hprobe[2]) / denom) * srcScale;
-        const sy = ((Hprobe[3] * u + Hprobe[4] * v + Hprobe[5]) / denom) * srcScale;
-        const x0 = Math.max(0, Math.min(sw - 2, Math.floor(sx)));
-        const y0 = Math.max(0, Math.min(sh - 2, Math.floor(sy)));
-        const fx = Math.max(0, Math.min(1, sx - x0));
-        const fy = Math.max(0, Math.min(1, sy - y0));
+        const du = u * invScale;
+        const denom = h6 * du + v7;
+        const sx = ((h0 * du + v1) / denom) * srcScale;
+        const sy = ((h3 * du + v4) / denom) * srcScale;
+        if (sx < 0 || sy < 0 || sx >= sw - 1 || sy >= sh - 1) {
+          lum[rowOff + u] = 255;
+          continue;
+        }
+        const x0 = Math.floor(sx);
+        const y0 = Math.floor(sy);
+        const fx = sx - x0;
+        const fy = sy - y0;
         const i00 = (y0 * sw + x0) * 4;
         const i10 = i00 + 4;
         const i01 = i00 + sw * 4;
@@ -1131,26 +1493,27 @@ function estimateContentRectificationHomography(
         const w10 = fx * (1 - fy);
         const w01 = (1 - fx) * fy;
         const w11 = fx * fy;
-        const di = (v * pw + u) * 4;
-        pd[di] = Math.round(sData[i00] * w00 + sData[i10] * w10 + sData[i01] * w01 + sData[i11] * w11);
-        pd[di + 1] = Math.round(sData[i00 + 1] * w00 + sData[i10 + 1] * w10 + sData[i01 + 1] * w01 + sData[i11 + 1] * w11);
-        pd[di + 2] = Math.round(sData[i00 + 2] * w00 + sData[i10 + 2] * w10 + sData[i01 + 2] * w01 + sData[i11 + 2] * w11);
-        pd[di + 3] = 255;
+        const r = sData[i00] * w00 + sData[i10] * w10 + sData[i01] * w01 + sData[i11] * w11;
+        const g = sData[i00 + 1] * w00 + sData[i10 + 1] * w10 + sData[i01 + 1] * w01 + sData[i11 + 1] * w11;
+        const b = sData[i00 + 2] * w00 + sData[i10 + 2] * w10 + sData[i01 + 2] * w01 + sData[i11 + 2] * w11;
+        lum[rowOff + u] = 0.299 * r + 0.587 * g + 0.114 * b;
       }
     }
-    pCtx.putImageData(pImg, 0, 0);
-  } else {
-    pCtx.drawImage(img, 0, 0, pw, ph);
+    return finalizeProbeWeights(lum, pw, ph, scale);
   }
 
+  pCtx.imageSmoothingEnabled = true;
+  pCtx.imageSmoothingQuality = 'high';
+  pCtx.drawImage(img, 0, 0, pw, ph);
   const d = pCtx.getImageData(0, 0, pw, ph).data;
   const lum = new Float32Array(pw * ph);
   for (let i = 0; i < pw * ph; i++) {
     lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
   }
+  return finalizeProbeWeights(lum, pw, ph, scale);
+}
 
-  // Directional gradient weights + 5-tap continuity filter isolate straight printed
-  // horizontal/vertical borders while suppressing curved handwriting strokes
+function finalizeProbeWeights(lum: Float32Array, pw: number, ph: number, scale: number) {
   const hRaw = new Float32Array(pw * ph);
   const vRaw = new Float32Array(pw * ph);
   for (let y = 1; y < ph - 1; y++) {
@@ -1166,10 +1529,17 @@ function estimateContentRectificationHomography(
   }
   const hWeight = new Float32Array(pw * ph);
   const vWeight = new Float32Array(pw * ph);
+  const rowEnergy = new Float32Array(ph);
+  const colEnergy = new Float32Array(pw);
+  const mx = Math.max(2, Math.round(pw * 0.01));
+  const my = Math.max(2, Math.round(ph * 0.015));
+
   for (let y = 2; y < ph - 2; y++) {
     const row = y * pw;
     for (let x = 2; x < pw - 2; x++) {
       const idx = row + x;
+      let hw = 0;
+      let vw = 0;
       if (hRaw[idx] > 0) {
         const hCont =
           (hRaw[idx - 2] > 0 ? 1 : 0) +
@@ -1177,7 +1547,8 @@ function estimateContentRectificationHomography(
           1 +
           (hRaw[idx + 1] > 0 ? 1 : 0) +
           (hRaw[idx + 2] > 0 ? 1 : 0);
-        if (hCont >= 3) hWeight[idx] = hRaw[idx] * (hCont >= 5 ? 2.4 : 1.0);
+        if (hCont >= 3) hw = hRaw[idx] * (hCont >= 5 ? 2.4 : 1.0);
+        hWeight[idx] = hw;
       }
       if (vRaw[idx] > 0) {
         const vCont =
@@ -1186,10 +1557,67 @@ function estimateContentRectificationHomography(
           1 +
           (vRaw[idx + pw] > 0 ? 1 : 0) +
           (vRaw[idx + 2 * pw] > 0 ? 1 : 0);
-        if (vCont >= 3) vWeight[idx] = vRaw[idx] * (vCont >= 5 ? 2.4 : 1.0);
+        if (vCont >= 3) vw = vRaw[idx] * (vCont >= 5 ? 2.4 : 1.0);
+        vWeight[idx] = vw;
+      }
+      if (x >= mx && x < pw - mx && y >= my && y < ph - my) {
+        rowEnergy[y] += hw + vw;
+        colEnergy[x] += hw + vw;
       }
     }
   }
+
+  // Projection-thresholded content box ignores isolated edge dust or corner shadow specks
+  let maxRowE = 0;
+  let maxColE = 0;
+  for (let y = my; y < ph - my; y++) if (rowEnergy[y] > maxRowE) maxRowE = rowEnergy[y];
+  for (let x = mx; x < pw - mx; x++) if (colEnergy[x] > maxColE) maxColE = colEnergy[x];
+
+  const rowTh = maxRowE * 0.06;
+  const colTh = maxColE * 0.06;
+  let cX0 = pw - mx;
+  let cX1 = mx;
+  let cY0 = ph - my;
+  let cY1 = my;
+  if (maxRowE > 0 && maxColE > 0) {
+    for (let x = mx; x < pw - mx; x++) {
+      if (colEnergy[x] >= colTh) {
+        if (x < cX0) cX0 = x;
+        if (x > cX1) cX1 = x;
+      }
+    }
+    for (let y = my; y < ph - my; y++) {
+      if (rowEnergy[y] >= rowTh) {
+        if (y < cY0) cY0 = y;
+        if (y > cY1) cY1 = y;
+      }
+    }
+  }
+  if (cX1 - cX0 < pw * 0.2 || cY1 - cY0 < ph * 0.08) {
+    cX0 = mx;
+    cX1 = pw - mx;
+    cY0 = my;
+    cY1 = ph - my;
+  }
+
+  return { pw, ph, scale, lum, hWeight, vWeight, cX0, cX1, cY0, cY1 };
+}
+
+/**
+ * Estimates a corrective homography `H_refine` (in `dstW x dstH` coordinates)
+ * by measuring the true slopes of printed horizontal & vertical borders/text lines
+ * via sub-pixel weighted directional-gradient Radon projection on a 720px probe warp.
+ */
+function estimateContentRectificationHomography(
+  img: HTMLImageElement,
+  Hbase: Float64Array | null,
+  hasQuad: boolean,
+  dstW: number,
+  dstH: number
+): Float64Array | null {
+  const probe = buildProbeLuminance(img, hasQuad ? Hbase : null, dstW, dstH, 720);
+  if (!probe) return null;
+  const { pw, ph, scale, hWeight, vWeight, cX0, cX1, cY0, cY1 } = probe;
 
   const cx = pw / 2;
   const cy = ph / 2;
@@ -1214,8 +1642,13 @@ function estimateContentRectificationHomography(
           for (let x = x0; x < x1; x++) {
             const w = weights[row + x];
             if (w === 0) continue;
-            const b = Math.round(y - slope * (x - cx));
-            if (b >= 0 && b < binCount) bins[b] += w;
+            const pos = y - slope * (x - cx);
+            const b0 = Math.floor(pos);
+            if (b0 >= 0 && b0 + 1 < binCount) {
+              const frac = pos - b0;
+              bins[b0] += w * (1 - frac);
+              bins[b0 + 1] += w * frac;
+            }
           }
         }
       } else {
@@ -1225,8 +1658,13 @@ function estimateContentRectificationHomography(
           for (let x = x0; x < x1; x++) {
             const w = weights[row + x];
             if (w === 0) continue;
-            const b = Math.round(x - slope * dy);
-            if (b >= 0 && b < binCount) bins[b] += w;
+            const pos = x - slope * dy;
+            const b0 = Math.floor(pos);
+            if (b0 >= 0 && b0 + 1 < binCount) {
+              const frac = pos - b0;
+              bins[b0] += w * (1 - frac);
+              bins[b0 + 1] += w * frac;
+            }
           }
         }
       }
@@ -1253,7 +1691,7 @@ function estimateContentRectificationHomography(
     const medEnergy = Math.max(1, coarseVals[Math.floor(coarseVals.length * 0.5)] ?? 1);
 
     const centerDeg = bestDeg;
-    for (let deg = centerDeg - 0.36; deg <= centerDeg + 0.38; deg += 0.06) {
+    for (let deg = centerDeg - 0.36; deg <= centerDeg + 0.38; deg += 0.04) {
       const e = evalDeg(deg);
       if (e > bestEnergy) {
         bestEnergy = e;
@@ -1261,7 +1699,6 @@ function estimateContentRectificationHomography(
       }
     }
 
-    // Re-evaluate at bestDeg to locate the exact dominant printed border bin
     evalDeg(bestDeg);
     let peakBin = Math.round(horizontal ? (y0 + y1) / 2 : (x0 + x1) / 2);
     let peakVal = -1;
@@ -1280,41 +1717,13 @@ function estimateContentRectificationHomography(
     };
   };
 
-  // Find the actual ink/border content bounding box so documents whose printed table sits
-  // only in the top third (e.g. half-filled A4 sheets) still rectify accurately, and scan
-  // outer-left / outer-right thirds so center table dividers never mask outer keystone tilt!
   const mx = Math.max(2, Math.round(pw * 0.01));
   const my = Math.max(2, Math.round(ph * 0.015));
-
-  let cX0 = pw - mx;
-  let cX1 = mx;
-  let cY0 = ph - my;
-  let cY1 = my;
-  let edgePxCount = 0;
-  for (let y = my; y < ph - my; y++) {
-    const row = y * pw;
-    for (let x = mx; x < pw - mx; x++) {
-      if (hWeight[row + x] > 0 || vWeight[row + x] > 0) {
-        if (x < cX0) cX0 = x;
-        if (x > cX1) cX1 = x;
-        if (y < cY0) cY0 = y;
-        if (y > cY1) cY1 = y;
-        edgePxCount++;
-      }
-    }
-  }
-  if (edgePxCount < 40 || cX1 - cX0 < pw * 0.2 || cY1 - cY0 < ph * 0.08) {
-    cX0 = mx;
-    cX1 = pw - mx;
-    cY0 = my;
-    cY1 = ph - my;
-  }
-
   const contentW = Math.max(20, cX1 - cX0);
   const contentH = Math.max(20, cY1 - cY0);
   const contentMidY = Math.round((cY0 + cY1) / 2);
-  const padY = Math.max(3, Math.round(contentH * 0.06));
-  const padX = Math.max(3, Math.round(contentW * 0.04));
+  const padY = Math.max(4, Math.round(contentH * 0.06));
+  const padX = Math.max(4, Math.round(contentW * 0.04));
 
   const hx0 = Math.max(mx, cX0 - padX);
   const hx1 = Math.min(pw - mx, cX1 + padX);
@@ -1325,11 +1734,15 @@ function estimateContentRectificationHomography(
   const botH = findBestSlope(hWeight, true, hx0, hx1, Math.max(hy0, contentMidY - padY), hy1);
   const allH = findBestSlope(hWeight, true, hx0, hx1, hy0, hy1);
 
-  // Strictly outer-left 34% and outer-right 34% of content width so center dividers never vote
-  const leftEndX = Math.min(pw - mx, Math.round(cX0 + contentW * 0.34));
-  const rightStartX = Math.max(mx, Math.round(cX1 - contentW * 0.34));
-  const leftV = findBestSlope(vWeight, false, hx0, leftEndX, hy0, hy1);
-  const rightV = findBestSlope(vWeight, false, rightStartX, hx1, hy0, hy1);
+  // Prefer strictly outer-26% borders so center table dividers never mask outer keystone tilt
+  let leftV = findBestSlope(vWeight, false, hx0, Math.min(pw - mx, Math.round(cX0 + contentW * 0.26)), hy0, hy1);
+  if (leftV.sharpness < 1.35) {
+    leftV = findBestSlope(vWeight, false, hx0, Math.min(pw - mx, Math.round(cX0 + contentW * 0.36)), hy0, hy1);
+  }
+  let rightV = findBestSlope(vWeight, false, Math.max(mx, Math.round(cX1 - contentW * 0.26)), hx1, hy0, hy1);
+  if (rightV.sharpness < 1.35) {
+    rightV = findBestSlope(vWeight, false, Math.max(mx, Math.round(cX1 - contentW * 0.36)), hx1, hy0, hy1);
+  }
 
   let mTop = 0;
   let mBot = 0;
@@ -1387,8 +1800,7 @@ function estimateContentRectificationHomography(
     mBot = -avgK;
   }
 
-  // Skip negligible corrections (< 0.15°)
-  const minSlope = Math.tan((0.15 * Math.PI) / 180);
+  const minSlope = Math.tan((0.12 * Math.PI) / 180);
   if (
     Math.abs(mTop) < minSlope &&
     Math.abs(mBot) < minSlope &&
@@ -1398,8 +1810,6 @@ function estimateContentRectificationHomography(
     return null;
   }
 
-  // Anchor each measured slope at its TRUE border position (yTop/yBot/xLeft/xRight) instead of
-  // assuming 0..dstH, so a table occupying the top 25% of an A4 sheet straightens 100% cleanly!
   const dCx = (dstW - 1) / 2;
   const dCy = (dstH - 1) / 2;
   const yTop = hasTwoHoriz ? topH.peakBin / scale : 0;
@@ -1441,7 +1851,6 @@ function estimateContentRectificationHomography(
   );
   if (!Hraw) return null;
 
-  // Project the 4 full-page corners through Hraw to verify well-behaved geometry & paper bounds
   const projectPt = (H: Float64Array, u: number, v: number): Point2D => {
     const den = H[6] * u + H[7] * v + H[8];
     return {
@@ -1461,9 +1870,8 @@ function estimateContentRectificationHomography(
     if (ang < 78 || ang > 102) return null;
   }
 
-  // Keep refined full-page corners safely inside the detected paper so dark desk edges never re-enter
-  const maxOutX = quad ? dstW * 0.028 : 0;
-  const maxOutY = quad ? dstH * 0.028 : 0;
+  const maxOutX = hasQuad ? dstW * 0.028 : 0;
+  const maxOutY = hasQuad ? dstH * 0.028 : 0;
   let shrink = 1;
   for (const pt of pts) {
     if (pt.x < -maxOutX) {
@@ -1494,6 +1902,230 @@ function estimateContentRectificationHomography(
   }
 
   return Hraw;
+}
+
+/**
+ * Traces continuous printed vertical & horizontal table/frame borders on the homography-warped
+ * probe and fits a smooth low-DOF dewarp field (in `dstW x dstH` coordinates) so lens pincushion
+ * / barrel bowing (`)(` or `()`) and curved paper edges straighten completely in the single warp.
+ */
+function estimateContentDewarpField(
+  img: HTMLImageElement,
+  Htotal: Float64Array | null,
+  dstW: number,
+  dstH: number
+): ContentDewarpField | null {
+  const probe = buildProbeLuminance(img, Htotal, dstW, dstH, 720);
+  if (!probe) return null;
+  const { pw, ph, scale, lum, hWeight, vWeight, cX0, cX1, cY0, cY1 } = probe;
+
+  const traceAxis = (vertical: boolean): DewarpAxisModel | null => {
+    const alongMin = vertical ? cY0 : cX0;
+    const alongMax = vertical ? cY1 : cX1;
+    const crossMin = vertical ? cX0 : cY0;
+    const crossMax = vertical ? cX1 : cY1;
+    const alongSpan = alongMax - alongMin;
+    const crossSpan = crossMax - crossMin;
+    const crossLimit = vertical ? pw : ph;
+    const alongLimit = vertical ? ph : pw;
+    if (alongSpan < 44 || crossSpan < 36) return null;
+
+    const weights = vertical ? vWeight : hWeight;
+    const prof = new Float32Array(crossLimit);
+    const padC = Math.max(4, Math.round(crossSpan * 0.04));
+    const cStart = Math.max(2, crossMin - padC);
+    const cEnd = Math.min(crossLimit - 3, crossMax + padC);
+    for (let c = cStart; c <= cEnd; c++) {
+      let sum = 0;
+      for (let a = alongMin; a <= alongMax; a++) {
+        sum += vertical ? weights[a * pw + c] : weights[c * pw + a];
+      }
+      prof[c] = sum;
+    }
+
+    // Light 5-tap smooth so double borders merge into one peak and curved edges accumulate cleanly
+    const smooth = new Float32Array(crossLimit);
+    let maxProf = 0;
+    for (let c = cStart; c <= cEnd; c++) {
+      let s = 0;
+      for (let k = -4; k <= 4; k++) {
+        const idx = c + k;
+        if (idx >= 0 && idx < crossLimit) s += prof[idx] * (5 - Math.abs(k));
+      }
+      smooth[c] = s;
+      if (s > maxProf) maxProf = s;
+    }
+    if (maxProf <= 0) return null;
+
+    const minSep = Math.max(14, Math.round(crossSpan * 0.085));
+    const peaks: Array<{ c: number; val: number }> = [];
+    for (let c = cStart + 1; c < cEnd; c++) {
+      const v = smooth[c];
+      if (v < maxProf * 0.24) continue;
+      if (v >= smooth[c - 1] && v >= smooth[c + 1]) {
+        peaks.push({ c, val: v });
+      }
+    }
+    peaks.sort((a, b) => b.val - a.val);
+    const seeds: number[] = [];
+    for (const pk of peaks) {
+      if (seeds.every((s) => Math.abs(s - pk.c) >= minSep)) {
+        seeds.push(pk.c);
+        if (seeds.length >= 8) break;
+      }
+    }
+
+    const readLum = (a: number, c: number) => (vertical ? lum[a * pw + c] : lum[c * pw + a]);
+    const readWt = (a: number, c: number) => (vertical ? weights[a * pw + c] : weights[c * pw + a]);
+
+    const measureSlice = (a: number, centerC: number): number | null => {
+      const ci = Math.round(centerC);
+      const bgSamples: number[] = [];
+      for (const off of [-11, -9, -7, 7, 9, 11]) {
+        const cc = ci + off;
+        if (cc >= 0 && cc < crossLimit) bgSamples.push(readLum(a, cc));
+      }
+      if (bgSamples.length < 3) return null;
+      bgSamples.sort((x, y) => x - y);
+      const localBg = bgSamples[Math.floor(bgSamples.length * 0.72)];
+      if (localBg < 70) return null;
+
+      // Reject perpendicular border intersections & touching text fills using flank ink luminance
+      const leftFlank = ci - 6 >= 0 ? localBg - readLum(a, ci - 6) : 0;
+      const rightFlank = ci + 6 < crossLimit ? localBg - readLum(a, ci + 6) : 0;
+
+      const win = 5;
+      let peakInk = 0;
+      let peakC = ci;
+      for (let dc = -win; dc <= win; dc++) {
+        const cc = ci + dc;
+        if (cc < 1 || cc >= crossLimit - 1) continue;
+        const ink = localBg - readLum(a, cc);
+        if (ink > peakInk) {
+          peakInk = ink;
+          peakC = cc;
+        }
+      }
+      const minContrast = Math.max(24, localBg * 0.14);
+      if (peakInk < minContrast) return null;
+      if (leftFlank > peakInk * 0.42 || rightFlank > peakInk * 0.42) return null;
+
+      // Also reject wide horizontal ink spans (e.g. text glyphs crossing the column)
+      const inkTh = peakInk * 0.34;
+      let wSum = 0;
+      let cSum = 0;
+      let minHit = peakC;
+      let maxHit = peakC;
+      const cWin = 4;
+      for (let dc = -cWin; dc <= cWin; dc++) {
+        const cc = peakC + dc;
+        if (cc < 0 || cc >= crossLimit) continue;
+        const ink = localBg - readLum(a, cc);
+        if (ink >= inkTh) {
+          wSum += ink;
+          cSum += cc * ink;
+          if (cc < minHit) minHit = cc;
+          if (cc > maxHit) maxHit = cc;
+        }
+      }
+      if (wSum <= 0 || maxHit - minHit > 6) return null;
+      return cSum / wSum;
+    };
+
+    const curves: Array<Array<{ along: number; cross: number }>> = [];
+    const stepA = Math.max(2, Math.round(alongSpan / 95));
+    const minCurveSpan = Math.max(40, alongSpan * 0.46);
+    const maxGap = Math.max(16, Math.round(alongSpan * 0.14));
+
+    for (const seedC of seeds) {
+      // Locate strongest clean slice near the middle of the border band to start tracing outward
+      const midA = Math.round((alongMin + alongMax) / 2);
+      let startA = -1;
+      let startC = seedC;
+      let bestScore = -1;
+      for (let a = Math.max(2, alongMin + 4); a <= Math.min(alongLimit - 3, alongMax - 4); a += stepA) {
+        let localW = 0;
+        let localC = seedC;
+        for (let dc = -5; dc <= 5; dc++) {
+          const cc = seedC + dc;
+          if (cc >= 0 && cc < crossLimit) {
+            const w = readWt(a, cc);
+            if (w > localW) {
+              localW = w;
+              localC = cc;
+            }
+          }
+        }
+        if (localW <= 0) continue;
+        const m = measureSlice(a, localC);
+        if (m === null) continue;
+        const centerPref = 1 - 0.35 * (Math.abs(a - midA) / Math.max(1, alongSpan * 0.5));
+        const score = localW * centerPref;
+        if (score > bestScore) {
+          bestScore = score;
+          startA = a;
+          startC = m;
+        }
+      }
+      if (startA < 0) continue;
+
+      const pts: Array<{ along: number; cross: number }> = [{ along: startA, cross: startC }];
+      for (const dir of [-1, 1]) {
+        let curC = startC;
+        let gap = 0;
+        const padA = Math.max(4, Math.round(alongSpan * 0.04));
+        for (
+          let a = startA + dir * stepA;
+          dir < 0 ? a >= Math.max(2, alongMin - padA) : a <= Math.min(alongLimit - 3, alongMax + padA);
+          a += dir * stepA
+        ) {
+          const m = measureSlice(a, curC);
+          if (m !== null && Math.abs(m - curC) <= 3.2) {
+            pts.push({ along: a, cross: m });
+            curC = curC * 0.65 + m * 0.35;
+            gap = 0;
+          } else {
+            gap += stepA;
+            if (gap > maxGap) break;
+          }
+        }
+      }
+      pts.sort((p1, p2) => p1.along - p2.along);
+      if (pts.length >= 14 && pts[pts.length - 1].along - pts[0].along >= minCurveSpan) {
+        curves.push(pts);
+      }
+    }
+
+    const maxShiftProbe = crossLimit * 0.036;
+    const fitted = fitDewarpAxisFromCurves(
+      curves,
+      alongMin,
+      alongMax,
+      crossMin,
+      crossMax,
+      maxShiftProbe,
+      0.52
+    );
+    if (!fitted) return null;
+
+    const invScale = 1 / scale;
+    return {
+      axisMid: fitted.axisMid * invScale,
+      axisHalf: fitted.axisHalf * invScale,
+      crossMid: fitted.crossMid * invScale,
+      crossHalf: fitted.crossHalf * invScale,
+      a1: fitted.a1 * invScale,
+      b1: fitted.b1 * invScale,
+      a2: fitted.a2 * invScale,
+      b2: fitted.b2 * invScale,
+      maxShift: fitted.maxShift * invScale
+    };
+  };
+
+  const xModel = traceAxis(true);
+  const yModel = traceAxis(false);
+  if (!xModel && !yModel) return null;
+  return { x: xModel ?? undefined, y: yModel ?? undefined };
 }
 
 /**
@@ -1747,6 +2379,7 @@ function normalizeIlluminationAndScan(
       d[ri * 4] = d[ri * 4 + 1] = d[ri * 4 + 2] = vRight;
     }
 
+    despeckleIsolatedDustBuffer(d, w, h);
     cleanBorderRimBuffer(d, w, h);
     ctx.putImageData(imgData, 0, 0);
     return;
@@ -1796,56 +2429,122 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Pass 2: Pre-curve 2-scale linear unsharp mask on relL — deepens thin 0.5pt borders and
-    // 10pt body text while tightening white gaps inside double borders (zero flat-paper noise)
-    const sharpL = new Float32Array(relL);
-    const inkSamples: number[] = [];
-    const w2 = w * 2;
-    for (let y = 2; y < h - 2; y++) {
+    // Pass 1.5: Fast LUT-accelerated 3x3 edge-preserving bilateral denoise on relL
+    // Suppresses high-ISO camera grain & JPEG ringing BEFORE sharpening while preserving crisp edges
+    const denL = new Float32Array(relL);
+    const rangeLutSize = 256;
+    const rangeLutMax = 0.36;
+    const rangeLutScale = (rangeLutSize - 1) / rangeLutMax;
+    const sigmaR = 0.068;
+    const invTwoSigmaR2 = 1 / (2 * sigmaR * sigmaR);
+    const rangeLut = new Float32Array(rangeLutSize);
+    for (let k = 0; k < rangeLutSize; k++) {
+      const diff = (k / (rangeLutSize - 1)) * rangeLutMax;
+      rangeLut[k] = Math.exp(-diff * diff * invTwoSigmaR2);
+    }
+    for (let y = 1; y < h - 1; y++) {
       const row = y * w;
-      for (let x = 2; x < w - 2; x++) {
+      for (let x = 1; x < w - 1; x++) {
         const i = row + x;
         const c = relL[i];
+        let sum = c * 1.6;
+        let wSum = 1.6;
+        const n0 = relL[i - w - 1];
+        const d0 = Math.abs(n0 - c);
+        if (d0 < rangeLutMax) { const wt = 0.65 * rangeLut[(d0 * rangeLutScale) | 0]; sum += n0 * wt; wSum += wt; }
+        const n1 = relL[i - w];
+        const d1 = Math.abs(n1 - c);
+        if (d1 < rangeLutMax) { const wt = rangeLut[(d1 * rangeLutScale) | 0]; sum += n1 * wt; wSum += wt; }
+        const n2 = relL[i - w + 1];
+        const d2 = Math.abs(n2 - c);
+        if (d2 < rangeLutMax) { const wt = 0.65 * rangeLut[(d2 * rangeLutScale) | 0]; sum += n2 * wt; wSum += wt; }
+        const n3 = relL[i - 1];
+        const d3 = Math.abs(n3 - c);
+        if (d3 < rangeLutMax) { const wt = rangeLut[(d3 * rangeLutScale) | 0]; sum += n3 * wt; wSum += wt; }
+        const n5 = relL[i + 1];
+        const d5 = Math.abs(n5 - c);
+        if (d5 < rangeLutMax) { const wt = rangeLut[(d5 * rangeLutScale) | 0]; sum += n5 * wt; wSum += wt; }
+        const n6 = relL[i + w - 1];
+        const d6 = Math.abs(n6 - c);
+        if (d6 < rangeLutMax) { const wt = 0.65 * rangeLut[(d6 * rangeLutScale) | 0]; sum += n6 * wt; wSum += wt; }
+        const n7 = relL[i + w];
+        const d7 = Math.abs(n7 - c);
+        if (d7 < rangeLutMax) { const wt = rangeLut[(d7 * rangeLutScale) | 0]; sum += n7 * wt; wSum += wt; }
+        const n8 = relL[i + w + 1];
+        const d8 = Math.abs(n8 - c);
+        if (d8 < rangeLutMax) { const wt = 0.65 * rangeLut[(d8 * rangeLutScale) | 0]; sum += n8 * wt; wSum += wt; }
+        denL[i] = sum / wSum;
+      }
+    }
+
+    // Pass 2: Soft-thresholded 2-scale linear unsharp mask + bright-gap recovery for double
+    // borders & tight letter counters (keeps punctuation bold without amplifying grain)
+    const sharpL = new Float32Array(denL);
+    const inkSamples: number[] = [];
+    const w2 = w * 2;
+    const w3 = w * 3;
+    const dz3 = 0.02;
+    const dz5 = 0.026;
+    for (let y = 3; y < h - 3; y++) {
+      const row = y * w;
+      for (let x = 3; x < w - 3; x++) {
+        const i = row + x;
+        const c = denL[i];
         const blur3 =
-          (relL[i - w - 1] +
-            2 * relL[i - w] +
-            relL[i - w + 1] +
-            2 * relL[i - 1] +
+          (denL[i - w - 1] +
+            2 * denL[i - w] +
+            denL[i - w + 1] +
+            2 * denL[i - 1] +
             4 * c +
-            2 * relL[i + 1] +
-            relL[i + w - 1] +
-            2 * relL[i + w] +
-            relL[i + w + 1]) *
+            2 * denL[i + 1] +
+            denL[i + w - 1] +
+            2 * denL[i + w] +
+            denL[i + w + 1]) *
           0.0625;
         const blur5 =
-          (relL[i - 2] + relL[i + 2] + relL[i - w2] + relL[i + w2] + blur3 * 4) * 0.125;
-        const d3 = c - blur3;
-        const d5 = c - blur5;
-        let sl = c;
-        if (Math.abs(d3) > 0.012 || Math.abs(d5) > 0.016) {
-          sl = c + d3 * 0.72 + d5 * 0.28;
-          if (sl < 0) sl = 0;
-          else if (sl > 1.15) sl = 1.15;
+          (denL[i - 2] + denL[i + 2] + denL[i - w2] + denL[i + w2] + blur3 * 4) * 0.125;
+        const rawD3 = c - blur3;
+        const rawD5 = c - blur5;
+        const sd3 = rawD3 > dz3 ? rawD3 - dz3 : rawD3 < -dz3 ? rawD3 + dz3 : 0;
+        const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
+        let sl = c + sd3 * 0.85 + sd5 * 0.32;
+
+        // Open narrow bright gaps trapped between parallel dark strokes (double table borders)
+        if (c >= 0.46 && c < 0.9) {
+          const hLeftMin = Math.min(denL[i - 1], denL[i - 2], denL[i - 3]);
+          const hRightMin = Math.min(denL[i + 1], denL[i + 2], denL[i + 3]);
+          const hRidge = Math.min(c - hLeftMin, c - hRightMin);
+          const vTopMin = Math.min(denL[i - w], denL[i - w2], denL[i - w3]);
+          const vBotMin = Math.min(denL[i + w], denL[i + w2], denL[i + w3]);
+          const vRidge = Math.min(c - vTopMin, c - vBotMin);
+          const ridge = hRidge > vRidge ? hRidge : vRidge;
+          if (ridge > 0.065) {
+            const lift = Math.min(1, (ridge - 0.065) / 0.14);
+            sl = sl + (0.96 - sl) * (lift * 0.78);
+          }
         }
+
+        if (sl < 0) sl = 0;
+        else if (sl > 1.15) sl = 1.15;
         sharpL[i] = sl;
-        if ((i & 3) === 0 && sl < 0.8) {
+        if ((i & 3) === 0 && sl < 0.76) {
           inkSamples.push(sl);
         }
       }
     }
 
-    // Adaptive document black-point from actual ink density (turns faint phone-captured 10pt text
-    // and 0.5pt borders into CamScanner-grade jet black without bloating bold strokes)
-    let blackPt = 0.54;
+    // Balanced adaptive black-point (deepens faint camera text cleanly while staying idempotent
+    // on already crisp scans so strokes never bloat and commas/periods stay solid)
+    let blackPt = 0.48;
     if (inkSamples.length >= 40) {
       inkSamples.sort((a, b) => a - b);
-      const inkP30 = inkSamples[Math.floor(inkSamples.length * 0.3)] ?? 0.52;
-      blackPt = Math.max(0.48, Math.min(0.62, inkP30 * 0.68 + 0.18));
+      const inkP25 = inkSamples[Math.floor(inkSamples.length * 0.25)] ?? 0.45;
+      blackPt = Math.max(0.38, Math.min(0.54, inkP25 * 0.6 + 0.14));
     }
-    const whitePt = 0.895;
+    const whitePt = 0.885;
     const invSpan = 1 / Math.max(0.15, whitePt - blackPt);
 
-    // Pass 3: Crisp scanner sigmoid + genuine chromatic ink preservation
+    // Pass 3: Crisp anti-aliased scanner sigmoid + genuine chromatic ink preservation
     for (let i = 0; i < total; i++) {
       const nr = relR[i];
       const ng = relG[i];
@@ -1858,8 +2557,8 @@ function normalizeIlluminationAndScan(
       const oIdx = i * 3;
 
       if (
-        (sl >= 0.89 && relChroma < 0.09) ||
-        (sl >= 0.915 && relChroma < 0.22)
+        (sl >= 0.88 && relChroma < 0.09) ||
+        (sl >= 0.91 && relChroma < 0.22)
       ) {
         outRGB[oIdx] = 255;
         outRGB[oIdx + 1] = 255;
@@ -1867,13 +2566,13 @@ function normalizeIlluminationAndScan(
       } else {
         let targetLum: number;
         if (sl <= blackPt) {
-          targetLum = Math.max(0, (sl / blackPt) * 6);
+          targetLum = Math.max(0, (sl / blackPt) * 4);
         } else if (sl >= whitePt) {
           targetLum = 255;
         } else {
           const t = (sl - blackPt) * invSpan;
           const s = t * t * (3 - 2 * t);
-          targetLum = 6 + Math.pow(s, 1.85) * 249;
+          targetLum = 4 + Math.pow(s, 1.55) * 251;
         }
 
         const lumInkGate =
@@ -1971,8 +2670,8 @@ function normalizeIlluminationAndScan(
     }
   }
 
-  // Gentle post-curve edge polish (main sharpening already applied cleanly pre-curve on linear relL)
-  const sharpAmt = mode === 'soft' ? 0.2 : 0.2;
+  // Restraint post-curve edge polish (threshold >= 10 prevents re-introducing ringing halos)
+  const sharpAmt = mode === 'soft' ? 0.18 : 0.14;
   for (let y = 1; y < h - 1; y++) {
     const row = y * w;
     for (let x = 1; x < w - 1; x++) {
@@ -2003,7 +2702,7 @@ function normalizeIlluminationAndScan(
           16;
         const diff = center - blur;
         const v =
-          Math.abs(diff) > 3 && (center < 252 || blur < 252)
+          Math.abs(diff) > 10 && (center < 250 || blur < 250)
             ? center + diff * sharpAmt
             : center;
         d[p + c] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
@@ -2028,6 +2727,7 @@ function normalizeIlluminationAndScan(
   }
 
   if (!isColoredPaper && mode === 'color') {
+    despeckleIsolatedDustBuffer(d, w, h);
     cleanBorderRimBuffer(d, w, h);
   }
 
@@ -2161,8 +2861,9 @@ export async function autoEnhanceDocumentDataUrl(
   ];
 
   const Hbase = computeHomography(srcQuad, dstRect);
-  const Hrefine = estimateContentRectificationHomography(img, quad, dstW, dstH);
+  const Hrefine = estimateContentRectificationHomography(img, Hbase, cropped, dstW, dstH);
   const Htotal = Hbase && Hrefine ? composeHomography3x3(Hbase, Hrefine) : Hbase;
+  const dewarpField = estimateContentDewarpField(img, Htotal, dstW, dstH);
 
   const buildSinglePassWarped = (
     sourceImg: HTMLImageElement,
@@ -2171,7 +2872,7 @@ export async function autoEnhanceDocumentDataUrl(
     const Hb = computeHomography(srcQuadForImg, dstRect);
     const Ht = Hb && Hrefine ? composeHomography3x3(Hb, Hrefine) : Hb;
     if (Ht) {
-      return warpWithHomographyBicubic(sourceImg, Ht, dstW, dstH);
+      return warpWithHomographyBicubic(sourceImg, Ht, dstW, dstH, [255, 255, 255], dewarpField);
     }
     const c = document.createElement('canvas');
     c.width = dstW;
@@ -2186,7 +2887,7 @@ export async function autoEnhanceDocumentDataUrl(
   };
 
   const workCanvas = Htotal
-    ? warpWithHomographyBicubic(img, Htotal, dstW, dstH)
+    ? warpWithHomographyBicubic(img, Htotal, dstW, dstH, [255, 255, 255], dewarpField)
     : buildSinglePassWarped(img, srcQuad);
 
   if (scanMode === 'adaptive') {
@@ -2347,6 +3048,43 @@ export async function adaptiveShadowCleanDataUrl(
     dataUrl: canvas.toDataURL('image/png'),
     width: canvas.width,
     height: canvas.height
+  };
+}
+
+export interface PhotoDimensionCapability {
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+/**
+ * Computes aspect-ratio-preserving, step-aligned `ImageCapture.takePhoto` dimensions
+ * capped at `maxEdge`. Prevents sending invalid square pairs (e.g. 4096x4096 on an
+ * 8160x6120 4:3 sensor) that cause mobile Camera2 HAL to reject `takePhoto` and drop
+ * silently to blurry video-preview frames.
+ */
+export function computeSafePhotoSettings(
+  caps: {
+    imageWidth?: PhotoDimensionCapability;
+    imageHeight?: PhotoDimensionCapability;
+  } | null | undefined,
+  maxEdge: number = 4096
+): { imageWidth: number; imageHeight: number } | undefined {
+  const maxW = caps?.imageWidth?.max;
+  const maxH = caps?.imageHeight?.max;
+  if (!maxW || !maxH || maxW <= 0 || maxH <= 0) return undefined;
+  const scale = Math.min(1, maxEdge / Math.max(maxW, maxH));
+  const align = (val: number, cap?: PhotoDimensionCapability): number => {
+    const min = cap?.min && cap.min > 0 ? cap.min : 1;
+    const max = cap?.max && cap.max >= min ? cap.max : val;
+    const step = cap?.step && cap.step > 0 ? cap.step : 1;
+    const clamped = Math.max(min, Math.min(max, val));
+    const aligned = min + Math.floor((clamped - min + step * 0.001) / step) * step;
+    return Math.round(Math.max(min, Math.min(max, aligned)));
+  };
+  return {
+    imageWidth: align(maxW * scale, caps?.imageWidth),
+    imageHeight: align(maxH * scale, caps?.imageHeight)
   };
 }
 

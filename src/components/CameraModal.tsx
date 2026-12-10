@@ -1,11 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, ImagePlus, Layers, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
-import { autoEnhanceDocumentDataUrl } from '../engine/autoScan';
+import { autoEnhanceDocumentDataUrl, computeSafePhotoSettings } from '../engine/autoScan';
 
 interface CameraModalProps {
   open: boolean;
   onClose: () => void;
-  onCapture: (dataUrl: string, fileName: string) => void;
+  onCapture: (
+    dataUrl: string,
+    fileName: string,
+    rawOriginalDataUrl?: string,
+    autoCropped?: boolean
+  ) => void;
   onCaptureMultiPage: (dataUrls: string[], fileName: string) => void;
   onFallbackFilePick: () => void;
 }
@@ -26,6 +31,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const [capturedPages, setCapturedPages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [focusRing, setFocusRing] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -45,12 +51,13 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         return;
       }
       try {
-        // Request up to 4K (3840x2160) so small document typography captures razor-sharp!
+        // Request full 4:3 high-res photo sensor framing instead of cropped 16:9 video preview
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 3840 },
-            height: { ideal: 2160 }
+            width: { ideal: 4032 },
+            height: { ideal: 3024 },
+            aspectRatio: { ideal: 4 / 3 }
           },
           audio: false
         });
@@ -95,6 +102,35 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   if (!open) return null;
 
+  const handleTapFocus = async (e: React.MouseEvent<HTMLVideoElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    setFocusRing({ x: nx * 100, y: ny * 100 });
+    window.setTimeout(() => setFocusRing(null), 900);
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track?.applyConstraints) return;
+    try {
+      await track.applyConstraints({
+        advanced: [
+          {
+            focusMode: 'single-shot',
+            pointsOfInterest: [{ x: nx, y: ny }]
+          } as unknown as MediaTrackConstraintSet
+        ]
+      });
+    } catch {
+      try {
+        await track.applyConstraints({
+          advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet]
+        });
+      } catch {
+        // Ignore on cameras without programmatic focus control
+      }
+    }
+  };
+
   const handleSnap = async () => {
     const video = videoRef.current;
     if (!video || !ready || processingSnap) return;
@@ -103,14 +139,15 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       let dataUrl: string | null = null;
 
       // Prefer true still-photo hardware capture (ImageCapture.takePhoto) on mobile Chrome/Android
-      // for full camera sensor resolution & hardware autofocus sharpness instead of 720p/1080p video frames.
+      // using aspect-ratio-safe, step-aligned sensor bounds, with a bare takePhoto() fallback so
+      // strict Camera2 HAL devices never drop straight down to a blurry video frame.
       const videoTrack = streamRef.current?.getVideoTracks()[0];
       const ImageCaptureCtor = (
         window as unknown as {
           ImageCapture?: new (track: MediaStreamTrack) => {
             getPhotoCapabilities?: () => Promise<{
-              imageWidth?: { max?: number };
-              imageHeight?: { max?: number };
+              imageWidth?: { min?: number; max?: number; step?: number };
+              imageHeight?: { min?: number; max?: number; step?: number };
             }>;
             takePhoto: (settings?: Record<string, unknown>) => Promise<Blob>;
           };
@@ -124,17 +161,22 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           if (capturer.getPhotoCapabilities) {
             try {
               const caps = await capturer.getPhotoCapabilities();
-              if (caps?.imageWidth?.max && caps?.imageHeight?.max) {
-                photoSettings = {
-                  imageWidth: Math.min(4096, caps.imageWidth.max),
-                  imageHeight: Math.min(4096, caps.imageHeight.max)
-                };
-              }
+              photoSettings = computeSafePhotoSettings(caps, 4096);
             } catch {
               // Use default still-photo settings if capabilities query is unsupported
             }
           }
-          const photoBlob = await capturer.takePhoto(photoSettings);
+          let photoBlob: Blob | null = null;
+          if (photoSettings) {
+            try {
+              photoBlob = await capturer.takePhoto(photoSettings);
+            } catch {
+              // Retry without explicit constraints if device rejects negotiated width/height
+              photoBlob = await capturer.takePhoto();
+            }
+          } else {
+            photoBlob = await capturer.takePhoto();
+          }
           if (photoBlob && photoBlob.size > 0) {
             dataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
@@ -144,7 +186,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
             });
           }
         } catch {
-          // Fall back cleanly to high-res video frame capture
+          // Fall back cleanly to lossless PNG video frame capture
         }
       }
 
@@ -158,13 +200,17 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         dataUrl = canvas.toDataURL('image/png');
       }
 
+      const rawDataUrl = dataUrl;
+      let autoCropped = false;
+      let cleanedApplied = false;
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
       if (autoCleanOnSnap) {
         try {
-          // Use full CamScanner-grade crisp color scan (single-pass bicubic + keystone + morphological shadow clean)
-          const cleaned = await autoEnhanceDocumentDataUrl(dataUrl, { mode: 'color' });
+          const cleaned = await autoEnhanceDocumentDataUrl(rawDataUrl, { mode: 'color' });
           dataUrl = cleaned.dataUrl;
+          autoCropped = cleaned.cropped;
+          cleanedApplied = true;
         } catch {
           // fallback to raw frame
         }
@@ -173,7 +219,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (multiPageMode) {
         setCapturedPages((prev) => [...prev, dataUrl]);
       } else {
-        onCapture(dataUrl, `Kamera-${stamp}.png`);
+        onCapture(
+          dataUrl,
+          `Kamera-${stamp}.png`,
+          cleanedApplied ? rawDataUrl : undefined,
+          autoCropped
+        );
       }
     } finally {
       setProcessingSnap(false);
@@ -254,8 +305,15 @@ export const CameraModal: React.FC<CameraModalProps> = ({
               ref={videoRef}
               playsInline
               muted
-              className="w-full h-full object-contain"
+              onClick={handleTapFocus}
+              className="w-full h-full object-contain cursor-crosshair"
             />
+            {focusRing && (
+              <div
+                className="pointer-events-none absolute w-14 h-14 -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-emerald-400 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+                style={{ left: `${focusRing.x}%`, top: `${focusRing.y}%` }}
+              />
+            )}
             <div className="pointer-events-none absolute inset-6 sm:inset-12 border border-dashed border-white/40 rounded-xl">
               <span className="absolute -top-7 left-1/2 -translate-x-1/2 text-xs bg-black/75 px-3 py-1 rounded-md text-zinc-200 whitespace-nowrap">
                 {multiPageMode
