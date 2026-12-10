@@ -11,6 +11,11 @@ import {
 import { extractNativePdfTextRegions, parsePageRange } from '../pdfHandler';
 import { eraseDarkTableGridLines } from '../ocr';
 import {
+  cleanBorderRimBuffer,
+  composeHomography3x3,
+  morphCloseChannel
+} from '../autoScan';
+import {
   detectTableGridFromImageData,
   extractTableFromPage,
   pagesToMarkdown,
@@ -667,5 +672,54 @@ describe('DocFix v2 feature engines', () => {
     expect(afterPartial[0].text).toBe('TC: *********** Tel: 0532 123 45 67');
     const remaining = detectPiiInPages([{ ...sharedPage, regions: afterPartial }]);
     expect(remaining.map((m) => m.category)).toEqual(['phone']);
+  });
+
+  it('flattens shadow bands via morphological closing, cleans torn rim notches, and composes homographies', () => {
+    // 1. Homography composition (translate + scale)
+    const hA = new Float64Array([2, 0, 10, 0, 2, 20, 0, 0, 1]);
+    const hB = new Float64Array([1, 0, 5, 0, 1, 3, 0, 0, 1]);
+    const hC = composeHomography3x3(hA, hB);
+    expect(hC[0]).toBeCloseTo(2);
+    expect(hC[2]).toBeCloseTo(20); // 2*5 + 10
+    expect(hC[5]).toBeCloseTo(26); // 2*3 + 20
+
+    // 2. Morphological closing erases narrow ink strokes while preserving a wider shadow band
+    const w = 100;
+    const h = 100;
+    const plane = new Float32Array(w * h).fill(210);
+    // Horizontal grey fold band (18px tall, lum=155)
+    for (let y = 10; y < 28; y++) {
+      for (let x = 0; x < w; x++) plane[y * w + x] = 155;
+    }
+    // Thin dark ink line (3px tall, lum=30) inside bright paper
+    for (let y = 60; y < 63; y++) {
+      for (let x = 20; x < 80; x++) plane[y * w + x] = 30;
+    }
+    const bg = morphCloseChannel(plane, w, h, 5);
+    // Ink stroke is erased in background estimate (~210)
+    expect(bg[61 * w + 50]).toBeGreaterThan(200);
+    // Grey fold band center retains its darker background (~155) so division turns it pure white
+    expect(bg[19 * w + 50]).toBeLessThan(172);
+
+    // 3. Torn rim cleanup removes dark notches touching y=0 while preserving interior dark text
+    const rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+    // Torn notch at top border (y=0..2, x=40..48)
+    for (let y = 0; y <= 2; y++) {
+      for (let x = 40; x <= 48; x++) {
+        const p = (y * w + x) * 4;
+        rgba[p] = rgba[p + 1] = rgba[p + 2] = 20;
+      }
+    }
+    // Interior letter block (y=40..50, x=40..50)
+    for (let y = 40; y <= 50; y++) {
+      for (let x = 40; x <= 50; x++) {
+        const p = (y * w + x) * 4;
+        rgba[p] = rgba[p + 1] = rgba[p + 2] = 15;
+      }
+    }
+    const cleaned = cleanBorderRimBuffer(rgba, w, h);
+    expect(cleaned).toBeGreaterThan(0);
+    expect(rgba[(1 * w + 44) * 4]).toBe(255); // torn notch removed
+    expect(rgba[(45 * w + 45) * 4]).toBe(15); // interior ink untouched
   });
 });
