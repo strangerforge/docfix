@@ -900,8 +900,8 @@ export function morphCloseChannel(
       dilated[row + x] = mx;
     }
   }
-  // 3. Horizontal min (restores original shadow-band edges)
-  const rMin = Math.max(1, Math.round(r * 0.85));
+  // 3. Horizontal min (exact radius restores original shadow-band boundaries cleanly)
+  const rMin = r;
   for (let y = 0; y < h; y++) {
     const row = y * w;
     for (let x = 0; x < w; x++) {
@@ -1113,13 +1113,22 @@ function estimateContentRectificationHomography(
         const denom = Hprobe[6] * u + Hprobe[7] * v + Hprobe[8];
         const sx = ((Hprobe[0] * u + Hprobe[1] * v + Hprobe[2]) / denom) * srcScale;
         const sy = ((Hprobe[3] * u + Hprobe[4] * v + Hprobe[5]) / denom) * srcScale;
-        const ix = Math.max(0, Math.min(sw - 1, Math.round(sx)));
-        const iy = Math.max(0, Math.min(sh - 1, Math.round(sy)));
-        const si = (iy * sw + ix) * 4;
+        const x0 = Math.max(0, Math.min(sw - 2, Math.floor(sx)));
+        const y0 = Math.max(0, Math.min(sh - 2, Math.floor(sy)));
+        const fx = Math.max(0, Math.min(1, sx - x0));
+        const fy = Math.max(0, Math.min(1, sy - y0));
+        const i00 = (y0 * sw + x0) * 4;
+        const i10 = i00 + 4;
+        const i01 = i00 + sw * 4;
+        const i11 = i01 + 4;
+        const w00 = (1 - fx) * (1 - fy);
+        const w10 = fx * (1 - fy);
+        const w01 = (1 - fx) * fy;
+        const w11 = fx * fy;
         const di = (v * pw + u) * 4;
-        pd[di] = sData[si];
-        pd[di + 1] = sData[si + 1];
-        pd[di + 2] = sData[si + 2];
+        pd[di] = Math.round(sData[i00] * w00 + sData[i10] * w10 + sData[i01] * w01 + sData[i11] * w11);
+        pd[di + 1] = Math.round(sData[i00 + 1] * w00 + sData[i10 + 1] * w10 + sData[i01 + 1] * w01 + sData[i11 + 1] * w11);
+        pd[di + 2] = Math.round(sData[i00 + 2] * w00 + sData[i10 + 2] * w10 + sData[i01 + 2] * w01 + sData[i11 + 2] * w11);
         pd[di + 3] = 255;
       }
     }
@@ -1134,18 +1143,45 @@ function estimateContentRectificationHomography(
     lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
   }
 
-  // Directional gradient weights isolate printed horizontal & vertical borders cleanly
-  const hWeight = new Float32Array(pw * ph);
-  const vWeight = new Float32Array(pw * ph);
+  // Directional gradient weights + 5-tap continuity filter isolate straight printed
+  // horizontal/vertical borders while suppressing curved handwriting strokes
+  const hRaw = new Float32Array(pw * ph);
+  const vRaw = new Float32Array(pw * ph);
   for (let y = 1; y < ph - 1; y++) {
     const row = y * pw;
     for (let x = 1; x < pw - 1; x++) {
       const gx = Math.abs(lum[row + x + 1] - lum[row + x - 1]);
       const gy = Math.abs(lum[row + pw + x] - lum[row - pw + x]);
-      const hw = gy - gx * 0.85;
-      const vw = gx - gy * 0.85;
-      if (hw > 14) hWeight[row + x] = hw;
-      if (vw > 14) vWeight[row + x] = vw;
+      const hw = gy - gx * 0.9;
+      const vw = gx - gy * 0.9;
+      if (hw > 12) hRaw[row + x] = hw;
+      if (vw > 12) vRaw[row + x] = vw;
+    }
+  }
+  const hWeight = new Float32Array(pw * ph);
+  const vWeight = new Float32Array(pw * ph);
+  for (let y = 2; y < ph - 2; y++) {
+    const row = y * pw;
+    for (let x = 2; x < pw - 2; x++) {
+      const idx = row + x;
+      if (hRaw[idx] > 0) {
+        const hCont =
+          (hRaw[idx - 2] > 0 ? 1 : 0) +
+          (hRaw[idx - 1] > 0 ? 1 : 0) +
+          1 +
+          (hRaw[idx + 1] > 0 ? 1 : 0) +
+          (hRaw[idx + 2] > 0 ? 1 : 0);
+        if (hCont >= 3) hWeight[idx] = hRaw[idx] * (hCont >= 5 ? 2.4 : 1.0);
+      }
+      if (vRaw[idx] > 0) {
+        const vCont =
+          (vRaw[idx - 2 * pw] > 0 ? 1 : 0) +
+          (vRaw[idx - pw] > 0 ? 1 : 0) +
+          1 +
+          (vRaw[idx + pw] > 0 ? 1 : 0) +
+          (vRaw[idx + 2 * pw] > 0 ? 1 : 0);
+        if (vCont >= 3) vWeight[idx] = vRaw[idx] * (vCont >= 5 ? 2.4 : 1.0);
+      }
     }
   }
 
@@ -1321,8 +1357,8 @@ function estimateContentRectificationHomography(
   if (!pTL || !pTR || !pBR || !pBL) return null;
 
   // Keep refined corners safely inside the detected paper so dark desk edges never re-enter
-  const maxOutX = quad ? dstW * 0.012 : 0;
-  const maxOutY = quad ? dstH * 0.012 : 0;
+  const maxOutX = quad ? dstW * 0.024 : 0;
+  const maxOutY = quad ? dstH * 0.024 : 0;
   const pts: [Point2D, Point2D, Point2D, Point2D] = [pTL, pTR, pBR, pBL];
   let shrink = 1;
   for (const pt of pts) {
@@ -1388,39 +1424,131 @@ function normalizeIlluminationAndScan(
   sCtx.drawImage(canvas, 0, 0, bw, bh);
   const sd = sCtx.getImageData(0, 0, bw, bh).data;
 
-  const rawR = new Float32Array(bw * bh);
-  const rawG = new Float32Array(bw * bh);
-  const rawB = new Float32Array(bw * bh);
+  const rawL = new Float32Array(bw * bh);
+  const sampleChromas: number[] = [];
+  const rawLums: number[] = [];
+
   for (let i = 0; i < bw * bh; i++) {
-    rawR[i] = sd[i * 4];
-    rawG[i] = sd[i * 4 + 1];
-    rawB[i] = sd[i * 4 + 2];
+    const r = sd[i * 4];
+    const g = sd[i * 4 + 1];
+    const b = sd[i * 4 + 2];
+    // Blend luminance with max-channel so blue/red pen strokes don't depress paper estimate
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    rawL[i] = lum * 0.65 + maxC * 0.35;
+    if (i % 4 === 0) {
+      rawLums.push(lum);
+      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+      sampleChromas.push(maxC - minC);
+    }
   }
 
   // Radius wide enough to bridge bold printed headings yet narrow enough to follow fold bands
-  const closeRad = Math.max(6, Math.min(14, Math.round(Math.min(bw, bh) * 0.024)));
-  const sR = morphCloseChannel(rawR, bw, bh, closeRad);
-  const sG = morphCloseChannel(rawG, bw, bh, closeRad);
-  const sB = morphCloseChannel(rawB, bw, bh, closeRad);
-  const sL = new Float32Array(bw * bh);
-  for (let i = 0; i < bw * bh; i++) {
-    sL[i] = 0.299 * sR[i] + 0.587 * sG[i] + 0.114 * sB[i];
+  const closeRad = Math.max(5, Math.min(10, Math.round(Math.min(bw, bh) * 0.018)));
+  const sL = morphCloseChannel(rawL, bw, bh, closeRad);
+
+  sampleChromas.sort((a, b) => a - b);
+  rawLums.sort((a, b) => a - b);
+  const medPaperChroma = sampleChromas[Math.floor(sampleChromas.length * 0.5)] ?? 0;
+  const globalRefLum = Math.max(195, rawLums[Math.floor(rawLums.length * 0.85)] ?? 230);
+  const isColoredPaper = medPaperChroma >= 42;
+
+  const medianOf = (arr: number[], fallback: number): number => {
+    if (arr.length === 0) return fallback;
+    arr.sort((a, b) => a - b);
+    return arr[Math.floor(arr.length * 0.5)] ?? fallback;
+  };
+
+  // Coarse 4x4 paper-only white balance grid: removes spatially varying warm/cool lighting
+  // casts (e.g. warm desk reflection in one corner) with ZERO color halo around blue/red ink!
+  const wbCols = 4;
+  const wbRows = 4;
+  const wbGridR = new Float32Array(wbCols * wbRows);
+  const wbGridG = new Float32Array(wbCols * wbRows);
+  const wbGridB = new Float32Array(wbCols * wbRows);
+
+  const globalPaperR: number[] = [];
+  const globalPaperG: number[] = [];
+  const globalPaperB: number[] = [];
+  const globalBrightThresh = rawLums[Math.floor(rawLums.length * 0.6)] ?? 150;
+  const globalChromaThresh = Math.max(24, medPaperChroma * 1.8);
+  for (let i = 0; i < bw * bh; i += 2) {
+    const r = sd[i * 4];
+    const g = sd[i * 4 + 1];
+    const b = sd[i * 4 + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const ch = Math.max(r, g, b) - Math.min(r, g, b);
+    if (lum >= globalBrightThresh && ch <= globalChromaThresh) {
+      globalPaperR.push(r / Math.max(30, lum));
+      globalPaperG.push(g / Math.max(30, lum));
+      globalPaperB.push(b / Math.max(30, lum));
+    }
+  }
+  const gWbR = medianOf(globalPaperR, 1);
+  const gWbG = medianOf(globalPaperG, 1);
+  const gWbB = medianOf(globalPaperB, 1);
+
+  for (let ry = 0; ry < wbRows; ry++) {
+    const cy0 = Math.floor((ry * bh) / wbRows);
+    const cy1 = Math.floor(((ry + 1) * bh) / wbRows);
+    for (let rx = 0; rx < wbCols; rx++) {
+      const cx0 = Math.floor((rx * bw) / wbCols);
+      const cx1 = Math.floor(((rx + 1) * bw) / wbCols);
+      const cLums: number[] = [];
+      const cChs: number[] = [];
+      for (let y = cy0; y < cy1; y += 2) {
+        const row = y * bw;
+        for (let x = cx0; x < cx1; x += 2) {
+          const p = (row + x) * 4;
+          const r = sd[p], g = sd[p + 1], b = sd[p + 2];
+          cLums.push(0.299 * r + 0.587 * g + 0.114 * b);
+          cChs.push(Math.max(r, g, b) - Math.min(r, g, b));
+        }
+      }
+      cLums.sort((a, b) => a - b);
+      cChs.sort((a, b) => a - b);
+      const cLumMin = cLums[Math.floor(cLums.length * 0.55)] ?? globalBrightThresh;
+      const cChMax = Math.max(26, (cChs[Math.floor(cChs.length * 0.55)] ?? 18) * 1.45);
+
+      const cr: number[] = [];
+      const cg: number[] = [];
+      const cb: number[] = [];
+      for (let y = cy0; y < cy1; y += 2) {
+        const row = y * bw;
+        for (let x = cx0; x < cx1; x += 2) {
+          const p = (row + x) * 4;
+          const r = sd[p], g = sd[p + 1], b = sd[p + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          const ch = Math.max(r, g, b) - Math.min(r, g, b);
+          if (lum >= cLumMin && ch <= cChMax) {
+            const invL = 1 / Math.max(30, lum);
+            cr.push(r * invL);
+            cg.push(g * invL);
+            cb.push(b * invL);
+          }
+        }
+      }
+      const ci = ry * wbCols + rx;
+      wbGridR[ci] = cr.length >= 16 ? medianOf(cr, gWbR) : gWbR;
+      wbGridG[ci] = cg.length >= 16 ? medianOf(cg, gWbG) : gWbG;
+      wbGridB[ci] = cb.length >= 16 ? medianOf(cb, gWbB) : gWbB;
+    }
   }
 
-  // Detect whether the document itself is printed on colored security paper (e.g. blue/green ruhsat)
-  const sampleChromas: number[] = [];
-  const sampleLums: number[] = [];
-  for (let i = 0; i < bw * bh; i += 4) {
-    const mx = Math.max(sR[i], sG[i], sB[i]);
-    const mn = Math.min(sR[i], sG[i], sB[i]);
-    sampleChromas.push(mx - mn);
-    sampleLums.push(sL[i]);
-  }
-  sampleChromas.sort((a, b) => a - b);
-  sampleLums.sort((a, b) => a - b);
-  const medPaperChroma = sampleChromas[Math.floor(sampleChromas.length * 0.5)] ?? 0;
-  const globalRefLum = Math.max(195, sampleLums[Math.floor(sampleLums.length * 0.85)] ?? 230);
-  const isColoredPaper = medPaperChroma >= 42;
+  const sampleWb = (grid: Float32Array, nx: number, ny: number): number => {
+    const fx = Math.max(0, Math.min(wbCols - 1.0001, nx * wbCols - 0.5));
+    const fy = Math.max(0, Math.min(wbRows - 1.0001, ny * wbRows - 0.5));
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const x1 = x0 + 1 < wbCols ? x0 + 1 : wbCols - 1;
+    const y1 = y0 + 1 < wbRows ? y0 + 1 : wbRows - 1;
+    const tx = fx - x0;
+    const ty = fy - y0;
+    return (
+      (grid[y0 * wbCols + x0] * (1 - tx) + grid[y0 * wbCols + x1] * tx) * (1 - ty) +
+      (grid[y1 * wbCols + x0] * (1 - tx) + grid[y1 * wbCols + x1] * tx) * ty
+    );
+  };
 
   const sampleBilinear = (grid: Float32Array, gx0: number, gx1: number, gy0: number, gy1: number, wx: number, wy: number) => {
     const r0 = gy0 * bw;
@@ -1581,19 +1709,30 @@ function normalizeIlluminationAndScan(
         outRGB[oIdx + 1] = ng;
         outRGB[oIdx + 2] = nb;
       } else {
-        // White/cream paper: morphological local white-balance flattens shadows & fold bands
-        const bgR = Math.max(38, sampleBilinear(sR, gx0, gx1, gy0, gy1, wx, wy));
-        const bgG = Math.max(38, sampleBilinear(sG, gx0, gx1, gy0, gy1, wx, wy));
-        const bgB = Math.max(38, sampleBilinear(sB, gx0, gx1, gy0, gy1, wx, wy));
+        // White/cream paper: luminance morphological background * coarse 4x4 paper white balance
+        // removes all shadows, fold bands, and warm/cool corner casts with ZERO ink halo!
+        const nx = x / Math.max(1, w - 1);
+        const ny = y / Math.max(1, h - 1);
+        const bgL = Math.max(38, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
+        const bgR = Math.max(34, bgL * sampleWb(wbGridR, nx, ny));
+        const bgG = Math.max(34, bgL * sampleWb(wbGridG, nx, ny));
+        const bgB = Math.max(34, bgL * sampleWb(wbGridB, nx, ny));
 
         const nr = Math.min(1.12, r / bgR);
         const ng = Math.min(1.12, g / bgG);
         const nb = Math.min(1.12, b / bgB);
         const relLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-        const relChroma = Math.max(nr, ng, nb) - Math.min(nr, ng, nb);
+        const maxN = nr > ng ? (nr > nb ? nr : nb) : ng > nb ? ng : nb;
+        const minN = nr < ng ? (nr < nb ? nr : nb) : ng < nb ? ng : nb;
+        const relChroma = maxN - minN;
+        const relSat = relChroma / Math.max(0.22, maxN);
 
-        // Spotless snow-white background snap for achromatic paper & shadow haze
-        if (relLum >= 0.875 && relChroma < 0.095) {
+        // Spotless snow-white background snap for achromatic paper, grain, fold haze,
+        // and warm/cool highlight casts (real ink never sits above relLum >= 0.90)
+        if (
+          (relLum >= 0.855 && relChroma < 0.09) ||
+          (relLum >= 0.895 && relChroma < 0.22)
+        ) {
           outRGB[oIdx] = 255;
           outRGB[oIdx + 1] = 255;
           outRGB[oIdx + 2] = 255;
@@ -1602,28 +1741,36 @@ function normalizeIlluminationAndScan(
           let targetLum: number;
           if (relLum <= 0.42) {
             targetLum = Math.max(0, (relLum / 0.42) * 10);
-          } else if (relLum >= 0.885) {
+          } else if (relLum >= 0.868) {
             targetLum = 255;
           } else {
-            const t = (relLum - 0.42) / (0.885 - 0.42);
+            const t = (relLum - 0.42) / (0.868 - 0.42);
             const s = t * t * (3 - 2 * t);
-            targetLum = 10 + Math.pow(s, 1.55) * 245;
+            targetLum = 10 + Math.pow(s, 1.5) * 245;
           }
 
-          // Smooth chromatic blend avoids muddy grey outlines around blue pen & red stamps
-          if (relChroma <= 0.055) {
+          // Saturation-aware smooth chromatic blend gated out of bright paper highlights
+          // so warm paper corners stay pure white while blue pen & red stamps stay vivid
+          const colorSignal = Math.max(relChroma, relSat * 0.52);
+          const lumInkGate =
+            relLum >= 0.88
+              ? 0
+              : relLum <= 0.78
+              ? 1
+              : (0.88 - relLum) / (0.88 - 0.78);
+          if (colorSignal <= 0.06 || lumInkGate <= 0) {
             outRGB[oIdx] = targetLum;
             outRGB[oIdx + 1] = targetLum;
             outRGB[oIdx + 2] = targetLum;
           } else {
-            const ct = Math.min(1, (relChroma - 0.055) / (0.145 - 0.055));
-            const colorWeight = ct * ct * (3 - 2 * ct);
+            const ct = Math.min(1, (colorSignal - 0.06) / (0.14 - 0.06));
+            const colorWeight = ct * ct * (3 - 2 * ct) * lumInkGate;
             const curLum = relLum * 255;
             const inkDark =
-              relLum >= 0.91
+              relLum >= 0.89
                 ? 255
-                : Math.pow(Math.max(0, relLum / 0.91), 1.38) * 255;
-            const chromaBoost = 1.48;
+                : Math.pow(Math.max(0, relLum / 0.89), 1.48) * 255;
+            const chromaBoost = 1.65;
             const colR = Math.max(
               0,
               Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
