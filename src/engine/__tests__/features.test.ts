@@ -14,10 +14,13 @@ import {
   buildTakePhotoOptions,
   cleanBorderRimBuffer,
   composeHomography3x3,
+  computeLocalInkEnvelope,
   computeSafePhotoSettings,
   despeckleIsolatedDustBuffer,
   evalDewarpAxis,
   fitDewarpAxisFromCurves,
+  healStrokePinholesBuffer,
+  mapLocalInkTone,
   morphCloseChannel
 } from '../autoScan';
 import {
@@ -822,5 +825,62 @@ describe('DocFix v2 feature engines', () => {
       fillLightMode: 'off'
     });
     expect(buildTakePhotoOptions(undefined, 'on', ['off'])).toBeUndefined();
+  });
+
+  it('darkens light printed strokes via local ink envelope while keeping paper white and double-border gaps open', () => {
+    // 1. Light regular-weight text (rel ~0.72..0.75) snaps to pure solid black in both bw and color
+    expect(mapLocalInkTone(0.73, 0.69, 'bw')).toBe(0);
+    expect(mapLocalInkTone(0.73, 0.69, 'color')).toBe(0);
+    // Faint thin border (rel ~0.76) snaps to pure black in bw
+    expect(mapLocalInkTone(0.76, 0.72, 'bw')).toBe(0);
+    // Heavy headline edges stay unbloated and faint paper shading stays spotless white
+    expect(mapLocalInkTone(0.32, 0.3, 'bw')).toBe(0);
+    expect(mapLocalInkTone(0.84, 0.3, 'bw')).toBe(255);
+    expect(mapLocalInkTone(0.9, 0.78, 'bw')).toBe(255);
+    expect(mapLocalInkTone(0.9, 0.78, 'color')).toBe(255);
+
+    // 2. computeLocalInkEnvelope rejects a single isolated dark pixel but captures a thin 1px line
+    const w = 32;
+    const h = 32;
+    const denL = new Float32Array(w * h).fill(0.99);
+    denL[5 * w + 5] = 0.35; // isolated 1px noise dot inside cell
+    for (let x = 0; x < w; x++) {
+      denL[26 * w + x] = 0.72; // continuous thin horizontal border line
+    }
+    const env = computeLocalInkEnvelope(denL, w, h, 8, 8);
+    expect(env[1 * 8 + 1]).toBeGreaterThan(0.95);
+    expect(env[6 * 8 + 4]).toBeCloseTo(0.72, 2);
+
+    // 3. healStrokePinholesBuffer fills bright single-pixel pits inside dark ink without closing 1px double-border seams or tinting color ink
+    const pw = 12;
+    const ph = 12;
+    const rgba = new Uint8ClampedArray(pw * ph * 4).fill(255);
+    const fill = (x: number, y: number, r: number, g: number, b: number) => {
+      const p = (y * pw + x) * 4;
+      rgba[p] = r;
+      rgba[p + 1] = g;
+      rgba[p + 2] = b;
+    };
+    // 3x3 solid black block with a chalky gray pinhole in the center
+    for (let y = 1; y <= 3; y++) {
+      for (let x = 1; x <= 3; x++) fill(x, y, 0, 0, 0);
+    }
+    fill(2, 2, 185, 185, 185);
+    // Parallel vertical double border (x=7 and x=9) with a 1px pure-white seam at x=8
+    for (let y = 1; y <= 6; y++) {
+      fill(7, y, 0, 0, 0);
+      fill(9, y, 0, 0, 0);
+    }
+    // Strongly chromatic blue dot surrounded by dark pixels stays untouched
+    for (let y = 7; y <= 9; y++) {
+      for (let x = 1; x <= 3; x++) fill(x, y, 10, 10, 10);
+    }
+    fill(2, 8, 20, 70, 220);
+
+    const healed = healStrokePinholesBuffer(rgba, pw, ph);
+    expect(healed).toBe(1);
+    expect(rgba[(2 * pw + 2) * 4]).toBe(0);
+    expect(rgba[(3 * pw + 8) * 4]).toBe(255);
+    expect(rgba[(8 * pw + 2) * 4 + 2]).toBe(220);
   });
 });

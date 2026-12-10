@@ -4447,6 +4447,7 @@ export default function App() {
       {/* MODALS & DRAWERS */}
       <CameraModal
         open={cameraOpen}
+        scanMode={settings.autoScanMode}
         onClose={() => {
           setCameraOpen(false);
           setCameraAppendMode(false);

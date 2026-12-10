@@ -11,6 +11,7 @@ import {
   Zap,
   ZapOff
 } from 'lucide-react';
+import { AutoScanMode } from '../types';
 import {
   autoEnhanceDocumentDataUrl,
   buildTakePhotoOptions,
@@ -50,6 +51,7 @@ function saveFlashMode(mode: CameraFlashMode): void {
 
 interface CameraModalProps {
   open: boolean;
+  scanMode?: AutoScanMode;
   onClose: () => void;
   onCapture: (
     dataUrl: string,
@@ -63,6 +65,7 @@ interface CameraModalProps {
 
 export const CameraModal: React.FC<CameraModalProps> = ({
   open,
+  scanMode = 'color',
   onClose,
   onCapture,
   onCaptureMultiPage,
@@ -510,7 +513,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
       if (autoCleanOnSnap) {
         try {
-          const cleaned = await autoEnhanceDocumentDataUrl(rawDataUrl, { mode: 'color' });
+          const cleaned = await autoEnhanceDocumentDataUrl(rawDataUrl, { mode: scanMode });
           dataUrl = cleaned.dataUrl;
           autoCropped = cleaned.cropped;
           cleanedApplied = true;

@@ -1337,6 +1337,333 @@ export function despeckleIsolatedDustBuffer(
   return removed;
 }
 
+/**
+ * Heals isolated bright toner/sensor pinholes trapped completely inside dark ink strokes
+ * (at least 7 of 8 neighbors dark <= 60) while strictly preserving 1px horizontal, vertical,
+ * and diagonal white gaps between parallel double borders (at most 6 dark neighbors).
+ */
+export function healStrokePinholesBuffer(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number
+): number {
+  if (w < 4 || h < 4) return 0;
+  const total = w * h;
+  const lum = new Uint8Array(total);
+  const neutral = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const r = rgba[p];
+    const g = rgba[p + 1];
+    const b = rgba[p + 2];
+    lum[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    neutral[i] = maxC - minC <= 24 ? 1 : 0;
+  }
+
+  const darkThresh = 60;
+  const offsets = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
+  const fills: Array<{ idx: number; val: number }> = [];
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = row + x;
+      if (lum[i] <= 24 || !neutral[i]) continue;
+      let darkCount = 0;
+      let darkSum = 0;
+      for (let k = 0; k < 8; k++) {
+        const nl = lum[i + offsets[k]];
+        if (nl <= darkThresh) {
+          darkCount++;
+          darkSum += nl;
+        }
+      }
+      if (darkCount >= 7) {
+        const meanDark = Math.round(darkSum / darkCount);
+        fills.push({ idx: i, val: meanDark <= 16 ? 0 : meanDark });
+      }
+    }
+  }
+
+  for (const f of fills) {
+    const p = f.idx * 4;
+    rgba[p] = f.val;
+    rgba[p + 1] = f.val;
+    rgba[p + 2] = f.val;
+  }
+  return fills.length;
+}
+
+/**
+ * Fast LUT-accelerated 3x3 edge-preserving bilateral denoise on normalized paper-relative
+ * luminance. Homogenizes high-ISO camera speckle and draft-toner mottling inside strokes
+ * and smooths along thin table borders without blurring across ink-to-paper edges.
+ */
+function bilateralDenoiseRelL(
+  src: Float32Array,
+  w: number,
+  h: number,
+  sigmaR: number,
+  centerWeight: number,
+  passes: number
+): Float32Array {
+  const rangeLutSize = 256;
+  const rangeLutMax = 0.38;
+  const rangeLutScale = (rangeLutSize - 1) / rangeLutMax;
+  const invTwoSigmaR2 = 1 / (2 * sigmaR * sigmaR);
+  const rangeLut = new Float32Array(rangeLutSize);
+  for (let k = 0; k < rangeLutSize; k++) {
+    const diff = (k / (rangeLutSize - 1)) * rangeLutMax;
+    rangeLut[k] = Math.exp(-diff * diff * invTwoSigmaR2);
+  }
+
+  let cur = new Float32Array(src);
+  let nxt = new Float32Array(src);
+  for (let pass = 0; pass < passes; pass++) {
+    if (pass > 0) nxt.set(cur);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const c = cur[i];
+        let sum = c * centerWeight;
+        let wSum = centerWeight;
+        const n0 = cur[i - w - 1];
+        const d0 = Math.abs(n0 - c);
+        if (d0 < rangeLutMax) { const wt = 0.7 * rangeLut[(d0 * rangeLutScale) | 0]; sum += n0 * wt; wSum += wt; }
+        const n1 = cur[i - w];
+        const d1 = Math.abs(n1 - c);
+        if (d1 < rangeLutMax) { const wt = rangeLut[(d1 * rangeLutScale) | 0]; sum += n1 * wt; wSum += wt; }
+        const n2 = cur[i - w + 1];
+        const d2 = Math.abs(n2 - c);
+        if (d2 < rangeLutMax) { const wt = 0.7 * rangeLut[(d2 * rangeLutScale) | 0]; sum += n2 * wt; wSum += wt; }
+        const n3 = cur[i - 1];
+        const d3 = Math.abs(n3 - c);
+        if (d3 < rangeLutMax) { const wt = rangeLut[(d3 * rangeLutScale) | 0]; sum += n3 * wt; wSum += wt; }
+        const n5 = cur[i + 1];
+        const d5 = Math.abs(n5 - c);
+        if (d5 < rangeLutMax) { const wt = rangeLut[(d5 * rangeLutScale) | 0]; sum += n5 * wt; wSum += wt; }
+        const n6 = cur[i + w - 1];
+        const d6 = Math.abs(n6 - c);
+        if (d6 < rangeLutMax) { const wt = 0.7 * rangeLut[(d6 * rangeLutScale) | 0]; sum += n6 * wt; wSum += wt; }
+        const n7 = cur[i + w];
+        const d7 = Math.abs(n7 - c);
+        if (d7 < rangeLutMax) { const wt = rangeLut[(d7 * rangeLutScale) | 0]; sum += n7 * wt; wSum += wt; }
+        const n8 = cur[i + w + 1];
+        const d8 = Math.abs(n8 - c);
+        if (d8 < rangeLutMax) { const wt = 0.7 * rangeLut[(d8 * rangeLutScale) | 0]; sum += n8 * wt; wSum += wt; }
+        nxt[i] = sum / wSum;
+      }
+    }
+    const tmp = cur;
+    cur = nxt;
+    nxt = tmp;
+  }
+  return cur;
+}
+
+/**
+ * Soft-thresholded 2-scale pre-curve linear unsharp mask with continuity-guarded bright-gap
+ * recovery so narrow seams between parallel double borders stay open without hollowing out
+ * mottled text stems.
+ */
+function sharpenRelL(
+  denL: Float32Array,
+  w: number,
+  h: number,
+  gain3: number,
+  gain5: number
+): Float32Array {
+  const sharpL = new Float32Array(denL);
+  if (w < 7 || h < 7) return sharpL;
+  const w2 = w * 2;
+  const w3 = w * 3;
+  const dz3 = 0.022;
+  const dz5 = 0.028;
+
+  const hGapRidge = (idx: number): number => {
+    const v = denL[idx];
+    const lMin = Math.min(denL[idx - 1], denL[idx - 2], denL[idx - 3]);
+    const rMin = Math.min(denL[idx + 1], denL[idx + 2], denL[idx + 3]);
+    return Math.min(v - lMin, v - rMin);
+  };
+  const vGapRidge = (idx: number): number => {
+    const v = denL[idx];
+    const tMin = Math.min(denL[idx - w], denL[idx - w2], denL[idx - w3]);
+    const bMin = Math.min(denL[idx + w], denL[idx + w2], denL[idx + w3]);
+    return Math.min(v - tMin, v - bMin);
+  };
+
+  for (let y = 3; y < h - 3; y++) {
+    const row = y * w;
+    for (let x = 3; x < w - 3; x++) {
+      const i = row + x;
+      const c = denL[i];
+      const blur3 =
+        (denL[i - w - 1] +
+          2 * denL[i - w] +
+          denL[i - w + 1] +
+          2 * denL[i - 1] +
+          4 * c +
+          2 * denL[i + 1] +
+          denL[i + w - 1] +
+          2 * denL[i + w] +
+          denL[i + w + 1]) *
+        0.0625;
+      const blur5 =
+        (denL[i - 2] + denL[i + 2] + denL[i - w2] + denL[i + w2] + blur3 * 4) * 0.125;
+      const rawD3 = c - blur3;
+      const rawD5 = c - blur5;
+      const sd3 = rawD3 > dz3 ? rawD3 - dz3 : rawD3 < -dz3 ? rawD3 + dz3 : 0;
+      const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
+      let sl = c + sd3 * gain3 + sd5 * gain5;
+
+      // Require 3px perpendicular continuity so random light spots inside glyph stems are never lifted
+      if (c >= 0.62 && c < 0.88) {
+        const hr = hGapRidge(i);
+        const hrValid = hr > 0.095 && hGapRidge(i - w) > 0.055 && hGapRidge(i + w) > 0.055 ? hr : 0;
+        const vr = vGapRidge(i);
+        const vrValid = vr > 0.095 && vGapRidge(i - 1) > 0.055 && vGapRidge(i + 1) > 0.055 ? vr : 0;
+        const ridge = hrValid > vrValid ? hrValid : vrValid;
+        if (ridge > 0.095) {
+          const lift = Math.min(1, (ridge - 0.095) / 0.16);
+          sl = sl + (0.93 - sl) * (lift * 0.45);
+        }
+      }
+
+      sharpL[i] = sl < 0 ? 0 : sl > 1.15 ? 1.15 : sl;
+    }
+  }
+  return sharpL;
+}
+
+/**
+ * Computes a smooth local darkest-ink reflectance envelope on a coarse `bw x bh` grid using the
+ * 2nd-darkest sample per multi-pixel cell (ignoring isolated 1px dust while keeping thin 1px
+ * borders intact). Prevents heavy bold headlines from dragging down the black point of nearby
+ * regular-weight text and hairline table borders.
+ */
+export function computeLocalInkEnvelope(
+  denL: Float32Array,
+  w: number,
+  h: number,
+  bw: number,
+  bh: number
+): Float32Array {
+  const size = bw * bh;
+  const min1 = new Float32Array(size).fill(1);
+  const min2 = new Float32Array(size).fill(1);
+  const counts = new Uint16Array(size);
+
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(bh - 1, Math.floor((y * bh) / h));
+    const gRow = gy * bw;
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(bw - 1, Math.floor((x * bw) / w));
+      const gi = gRow + gx;
+      const v = denL[row + x];
+      counts[gi]++;
+      if (v <= min1[gi]) {
+        min2[gi] = min1[gi];
+        min1[gi] = v;
+      } else if (v < min2[gi]) {
+        min2[gi] = v;
+      }
+    }
+  }
+
+  const base = new Float32Array(size);
+  for (let i = 0; i < size; i++) {
+    base[i] = counts[i] >= 4 ? min2[i] : min1[i];
+  }
+
+  // Tight separable min-filter (r = 2 cells) + 1px box smooth for seamless transitions
+  const r = 2;
+  const tmp = new Float32Array(size);
+  const minGrid = new Float32Array(size);
+  for (let y = 0; y < bh; y++) {
+    const row = y * bw;
+    for (let x = 0; x < bw; x++) {
+      let mn = base[row + x];
+      const x0 = x - r < 0 ? 0 : x - r;
+      const x1 = x + r >= bw ? bw - 1 : x + r;
+      for (let k = x0; k <= x1; k++) {
+        const v = base[row + k];
+        if (v < mn) mn = v;
+      }
+      tmp[row + x] = mn;
+    }
+  }
+  for (let y = 0; y < bh; y++) {
+    const row = y * bw;
+    const y0 = y - r < 0 ? 0 : y - r;
+    const y1 = y + r >= bh ? bh - 1 : y + r;
+    for (let x = 0; x < bw; x++) {
+      let mn = tmp[row + x];
+      for (let k = y0; k <= y1; k++) {
+        const v = tmp[k * bw + x];
+        if (v < mn) mn = v;
+      }
+      minGrid[row + x] = mn;
+    }
+  }
+
+  for (let y = 0; y < bh; y++) {
+    const row = y * bw;
+    for (let x = 0; x < bw; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x1 = x + 1 < bw ? x + 1 : bw - 1;
+      let sum = 0;
+      for (let k = x0; k <= x1; k++) sum += minGrid[row + k];
+      tmp[row + x] = sum / (x1 - x0 + 1);
+    }
+  }
+  const out = new Float32Array(size);
+  for (let y = 0; y < bh; y++) {
+    const row = y * bw;
+    const y0 = y > 0 ? y - 1 : 0;
+    const y1 = y + 1 < bh ? y + 1 : bh - 1;
+    for (let x = 0; x < bw; x++) {
+      let sum = 0;
+      for (let k = y0; k <= y1; k++) sum += tmp[k * bw + x];
+      out[row + x] = sum / (y1 - y0 + 1);
+    }
+  }
+  return out;
+}
+
+/**
+ * Maps paper-relative luminance `sharpRel` to an anti-aliased print-density gray value [0, 255]
+ * adapted to the local stroke darkness `localInk`. Keeps heavy headings unbloated, drives light
+ * regular-weight text and hairline borders to crisp solid black, and clips clean paper to 255.
+ */
+export function mapLocalInkTone(
+  sharpRel: number,
+  localInk: number,
+  preset: 'bw' | 'color'
+): number {
+  const li = Math.max(0.25, Math.min(0.84, localInk));
+  const whiteCeil = 0.875;
+  const whiteFloor = preset === 'bw' ? 0.815 : 0.825;
+  const whiteRef = preset === 'bw' ? 0.945 : 0.95;
+  const blackCeil = preset === 'bw' ? 0.792 : 0.785;
+  const blackFloor = preset === 'bw' ? 0.625 : 0.58;
+  const minSpan = preset === 'bw' ? 0.088 : 0.095;
+  const blackMix = preset === 'bw' ? 0.5 : 0.46;
+  const gamma = preset === 'bw' ? 1.75 : 1.8;
+
+  const whitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
+  const blackPt = Math.min(blackCeil, whitePt - minSpan, Math.max(blackFloor, li + (whitePt - li) * blackMix));
+
+  if (sharpRel <= blackPt) return 0;
+  if (sharpRel >= whitePt) return 255;
+  const t = (sharpRel - blackPt) / Math.max(0.08, whitePt - blackPt);
+  const s = t * t * (3 - 2 * t);
+  return Math.pow(s, gamma) * 255;
+}
+
 export function cleanBorderRimBuffer(
   rgba: Uint8ClampedArray,
   w: number,
@@ -2297,7 +2624,7 @@ function normalizeIlluminationAndScan(
   };
 
   if (mode === 'bw') {
-    const normLum = new Float32Array(w * h);
+    const relL = new Float32Array(w * h);
     const scaleX = (bw - 1) / Math.max(1, w - 1);
     const scaleY = (bh - 1) / Math.max(1, h - 1);
 
@@ -2317,45 +2644,32 @@ function normalizeIlluminationAndScan(
         const localBg = Math.max(36, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
         const idx = (row + x) * 4;
         const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-        const rel = lum / localBg;
-
-        let outVal: number;
-        if (rel >= 0.89) {
-          outVal = 255;
-        } else if (rel <= 0.55) {
-          outVal = 0;
-        } else {
-          const t = (rel - 0.55) / (0.89 - 0.55);
-          const s = t * t * (3 - 2 * t);
-          outVal = Math.pow(s, 1.95) * 255;
-        }
-        normLum[row + x] = outVal;
+        relL[row + x] = Math.min(1.12, lum / localBg);
       }
     }
 
-    // 3x3 Gaussian-weighted edge-aware sharpening
-    for (let y = 1; y < h - 1; y++) {
+    // 2-pass edge-preserving bilateral denoise + pre-curve unsharp + local-ink adaptive curve
+    // (avoids chalky mid-gray text/borders and skips noisy post-curve sharpening)
+    const denL = bilateralDenoiseRelL(relL, w, h, 0.092, 1.2, 2);
+    const sharpL = sharpenRelL(denL, w, h, 0.78, 0.28);
+    const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
+
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
       const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
+
+      for (let x = 0; x < w; x++) {
+        const fx = x * scaleX;
+        const gx0 = Math.floor(fx);
+        const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+        const wx = fx - gx0;
+
         const i = row + x;
-        const center = normLum[i];
-        const blur =
-          (normLum[i - w - 1] +
-            2 * normLum[i - w] +
-            normLum[i - w + 1] +
-            2 * normLum[i - 1] +
-            4 * center +
-            2 * normLum[i + 1] +
-            normLum[i + w - 1] +
-            2 * normLum[i + w] +
-            normLum[i + w + 1]) /
-          16;
-        const diff = center - blur;
-        const val =
-          Math.abs(diff) > 3 && (center < 252 || blur < 252)
-            ? center + diff * 0.48
-            : center;
-        const v = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+        const localInk = sampleBilinear(localInkGrid, gx0, gx1, gy0, gy1, wx, wy);
+        const v = Math.round(mapLocalInkTone(sharpL[i], localInk, 'bw'));
         const p = i * 4;
         d[p] = v;
         d[p + 1] = v;
@@ -2363,22 +2677,7 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    for (let x = 0; x < w; x++) {
-      const vTop = Math.round(normLum[x]);
-      d[x * 4] = d[x * 4 + 1] = d[x * 4 + 2] = vTop;
-      const bi = (h - 1) * w + x;
-      const vBot = Math.round(normLum[bi]);
-      d[bi * 4] = d[bi * 4 + 1] = d[bi * 4 + 2] = vBot;
-    }
-    for (let y = 0; y < h; y++) {
-      const li = y * w;
-      const vLeft = Math.round(normLum[li]);
-      d[li * 4] = d[li * 4 + 1] = d[li * 4 + 2] = vLeft;
-      const ri = li + (w - 1);
-      const vRight = Math.round(normLum[ri]);
-      d[ri * 4] = d[ri * 4 + 1] = d[ri * 4 + 2] = vRight;
-    }
-
+    healStrokePinholesBuffer(d, w, h);
     despeckleIsolatedDustBuffer(d, w, h);
     cleanBorderRimBuffer(d, w, h);
     ctx.putImageData(imgData, 0, 0);
@@ -2429,186 +2728,82 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Pass 1.5: Fast LUT-accelerated 3x3 edge-preserving bilateral denoise on relL
-    // Suppresses high-ISO camera grain & JPEG ringing BEFORE sharpening while preserving crisp edges
-    const denL = new Float32Array(relL);
-    const rangeLutSize = 256;
-    const rangeLutMax = 0.36;
-    const rangeLutScale = (rangeLutSize - 1) / rangeLutMax;
-    const sigmaR = 0.082;
-    const invTwoSigmaR2 = 1 / (2 * sigmaR * sigmaR);
-    const rangeLut = new Float32Array(rangeLutSize);
-    for (let k = 0; k < rangeLutSize; k++) {
-      const diff = (k / (rangeLutSize - 1)) * rangeLutMax;
-      rangeLut[k] = Math.exp(-diff * diff * invTwoSigmaR2);
-    }
-    for (let y = 1; y < h - 1; y++) {
-      const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
-        const i = row + x;
-        const c = relL[i];
-        let sum = c * 1.6;
-        let wSum = 1.6;
-        const n0 = relL[i - w - 1];
-        const d0 = Math.abs(n0 - c);
-        if (d0 < rangeLutMax) { const wt = 0.65 * rangeLut[(d0 * rangeLutScale) | 0]; sum += n0 * wt; wSum += wt; }
-        const n1 = relL[i - w];
-        const d1 = Math.abs(n1 - c);
-        if (d1 < rangeLutMax) { const wt = rangeLut[(d1 * rangeLutScale) | 0]; sum += n1 * wt; wSum += wt; }
-        const n2 = relL[i - w + 1];
-        const d2 = Math.abs(n2 - c);
-        if (d2 < rangeLutMax) { const wt = 0.65 * rangeLut[(d2 * rangeLutScale) | 0]; sum += n2 * wt; wSum += wt; }
-        const n3 = relL[i - 1];
-        const d3 = Math.abs(n3 - c);
-        if (d3 < rangeLutMax) { const wt = rangeLut[(d3 * rangeLutScale) | 0]; sum += n3 * wt; wSum += wt; }
-        const n5 = relL[i + 1];
-        const d5 = Math.abs(n5 - c);
-        if (d5 < rangeLutMax) { const wt = rangeLut[(d5 * rangeLutScale) | 0]; sum += n5 * wt; wSum += wt; }
-        const n6 = relL[i + w - 1];
-        const d6 = Math.abs(n6 - c);
-        if (d6 < rangeLutMax) { const wt = 0.65 * rangeLut[(d6 * rangeLutScale) | 0]; sum += n6 * wt; wSum += wt; }
-        const n7 = relL[i + w];
-        const d7 = Math.abs(n7 - c);
-        if (d7 < rangeLutMax) { const wt = rangeLut[(d7 * rangeLutScale) | 0]; sum += n7 * wt; wSum += wt; }
-        const n8 = relL[i + w + 1];
-        const d8 = Math.abs(n8 - c);
-        if (d8 < rangeLutMax) { const wt = 0.65 * rangeLut[(d8 * rangeLutScale) | 0]; sum += n8 * wt; wSum += wt; }
-        denL[i] = sum / wSum;
-      }
-    }
+    // Pass 1.5 & 2: Edge-preserving bilateral denoise + continuity-guarded pre-curve unsharp
+    // + tight local ink envelope so light printed text and thin borders match headline blackness
+    const denL = bilateralDenoiseRelL(relL, w, h, 0.088, 1.3, 2);
+    const sharpL = sharpenRelL(denL, w, h, 0.82, 0.3);
+    const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
-    // Pass 2: Soft-thresholded 2-scale linear unsharp mask + bright-gap recovery for double
-    // borders & tight letter counters (keeps punctuation bold without amplifying grain)
-    const sharpL = new Float32Array(denL);
-    const inkSamples: number[] = [];
-    const w2 = w * 2;
-    const w3 = w * 3;
-    const dz3 = 0.02;
-    const dz5 = 0.026;
-    for (let y = 3; y < h - 3; y++) {
+    // Pass 3: Local-adaptive print-ready anti-aliased curve + genuine chromatic ink preservation
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
       const row = y * w;
-      for (let x = 3; x < w - 3; x++) {
-        const i = row + x;
-        const c = denL[i];
-        const blur3 =
-          (denL[i - w - 1] +
-            2 * denL[i - w] +
-            denL[i - w + 1] +
-            2 * denL[i - 1] +
-            4 * c +
-            2 * denL[i + 1] +
-            denL[i + w - 1] +
-            2 * denL[i + w] +
-            denL[i + w + 1]) *
-          0.0625;
-        const blur5 =
-          (denL[i - 2] + denL[i + 2] + denL[i - w2] + denL[i + w2] + blur3 * 4) * 0.125;
-        const rawD3 = c - blur3;
-        const rawD5 = c - blur5;
-        const sd3 = rawD3 > dz3 ? rawD3 - dz3 : rawD3 < -dz3 ? rawD3 + dz3 : 0;
-        const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
-        let sl = c + sd3 * 0.85 + sd5 * 0.32;
 
-        // Gently open narrow bright gaps trapped between parallel dark strokes without thinning dark letter stems
-        if (c >= 0.56 && c < 0.88) {
-          const hLeftMin = Math.min(denL[i - 1], denL[i - 2], denL[i - 3]);
-          const hRightMin = Math.min(denL[i + 1], denL[i + 2], denL[i + 3]);
-          const hRidge = Math.min(c - hLeftMin, c - hRightMin);
-          const vTopMin = Math.min(denL[i - w], denL[i - w2], denL[i - w3]);
-          const vBotMin = Math.min(denL[i + w], denL[i + w2], denL[i + w3]);
-          const vRidge = Math.min(c - vTopMin, c - vBotMin);
-          const ridge = hRidge > vRidge ? hRidge : vRidge;
-          if (ridge > 0.095) {
-            const lift = Math.min(1, (ridge - 0.095) / 0.16);
-            sl = sl + (0.93 - sl) * (lift * 0.48);
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const nr = relR[i];
+        const ng = relG[i];
+        const nb = relB[i];
+        const sl = sharpL[i];
+        const maxN = nr > ng ? (nr > nb ? nr : nb) : ng > nb ? ng : nb;
+        const minN = nr < ng ? (nr < nb ? nr : nb) : ng < nb ? ng : nb;
+        const relChroma = maxN - minN;
+        const relSat = relChroma / Math.max(0.22, maxN);
+        const oIdx = i * 3;
+
+        if (
+          (sl >= 0.875 && relChroma < 0.1) ||
+          (sl >= 0.9 && relChroma < 0.24)
+        ) {
+          outRGB[oIdx] = 255;
+          outRGB[oIdx + 1] = 255;
+          outRGB[oIdx + 2] = 255;
+        } else {
+          const fx = x * scaleX;
+          const gx0 = Math.floor(fx);
+          const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+          const wx = fx - gx0;
+          const localInk = sampleBilinear(localInkGrid, gx0, gx1, gy0, gy1, wx, wy);
+          const targetLum = mapLocalInkTone(sl, localInk, 'color');
+
+          const lumInkGate =
+            sl >= 0.88 ? 0 : sl <= 0.78 ? 1 : (0.88 - sl) / (0.88 - 0.78);
+          // Reject warm yellow/brown lighting glare on black printed ink while preserving vivid blue/red inks
+          const isWarmBlackCast =
+            nr >= ng && ng >= nb && nr - ng < relChroma * 0.62 && relSat < 0.48;
+          if (isWarmBlackCast || lumInkGate <= 0 || relChroma <= 0.1 || relSat <= 0.24) {
+            outRGB[oIdx] = targetLum;
+            outRGB[oIdx + 1] = targetLum;
+            outRGB[oIdx + 2] = targetLum;
+          } else {
+            const ct = Math.min(1, (relChroma - 0.1) / (0.19 - 0.1));
+            const st = Math.min(1, (relSat - 0.24) / (0.38 - 0.24));
+            const colorWeight =
+              ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
+            const curLum = relL[i] * 255;
+            const inkDark =
+              sl >= 0.88 ? 255 : Math.pow(Math.max(0, sl / 0.88), 1.55) * 255;
+            const chromaBoost = 1.75;
+            const colR = Math.max(
+              0,
+              Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
+            );
+            const colG = Math.max(
+              0,
+              Math.min(255, inkDark + (ng * 255 - curLum) * chromaBoost)
+            );
+            const colB = Math.max(
+              0,
+              Math.min(255, inkDark + (nb * 255 - curLum) * chromaBoost)
+            );
+            const invW = 1 - colorWeight;
+            outRGB[oIdx] = targetLum * invW + colR * colorWeight;
+            outRGB[oIdx + 1] = targetLum * invW + colG * colorWeight;
+            outRGB[oIdx + 2] = targetLum * invW + colB * colorWeight;
           }
-        }
-
-        if (sl < 0) sl = 0;
-        else if (sl > 1.15) sl = 1.15;
-        sharpL[i] = sl;
-        if ((i & 3) === 0 && sl < 0.76) {
-          inkSamples.push(sl);
-        }
-      }
-    }
-
-    // Print-ready adaptive black-point: drives camera text and thin table borders to solid #000000
-    // for laser-grade printout quality while staying controlled on already high-contrast scans
-    let blackPt = 0.53;
-    if (inkSamples.length >= 40) {
-      inkSamples.sort((a, b) => a - b);
-      const inkP25 = inkSamples[Math.floor(inkSamples.length * 0.25)] ?? 0.48;
-      blackPt = Math.max(0.45, Math.min(0.6, inkP25 * 0.64 + 0.19));
-    }
-    const whitePt = 0.875;
-    const invSpan = 1 / Math.max(0.15, whitePt - blackPt);
-
-    // Pass 3: Deep print-ready anti-aliased scanner curve + genuine chromatic ink preservation
-    for (let i = 0; i < total; i++) {
-      const nr = relR[i];
-      const ng = relG[i];
-      const nb = relB[i];
-      const sl = sharpL[i];
-      const maxN = nr > ng ? (nr > nb ? nr : nb) : ng > nb ? ng : nb;
-      const minN = nr < ng ? (nr < nb ? nr : nb) : ng < nb ? ng : nb;
-      const relChroma = maxN - minN;
-      const relSat = relChroma / Math.max(0.22, maxN);
-      const oIdx = i * 3;
-
-      if (
-        (sl >= 0.87 && relChroma < 0.1) ||
-        (sl >= 0.9 && relChroma < 0.24)
-      ) {
-        outRGB[oIdx] = 255;
-        outRGB[oIdx + 1] = 255;
-        outRGB[oIdx + 2] = 255;
-      } else {
-        let targetLum: number;
-        if (sl <= blackPt) {
-          targetLum = 0;
-        } else if (sl >= whitePt) {
-          targetLum = 255;
-        } else {
-          const t = (sl - blackPt) * invSpan;
-          const s = t * t * (3 - 2 * t);
-          targetLum = Math.pow(s, 1.92) * 255;
-        }
-
-        const lumInkGate =
-          sl >= 0.88 ? 0 : sl <= 0.78 ? 1 : (0.88 - sl) / (0.88 - 0.78);
-        // Reject warm yellow/brown lighting glare on black printed ink while preserving vivid blue/red inks
-        const isWarmBlackCast =
-          nr >= ng && ng >= nb && nr - ng < relChroma * 0.62 && relSat < 0.48;
-        if (isWarmBlackCast || lumInkGate <= 0 || relChroma <= 0.1 || relSat <= 0.24) {
-          outRGB[oIdx] = targetLum;
-          outRGB[oIdx + 1] = targetLum;
-          outRGB[oIdx + 2] = targetLum;
-        } else {
-          const ct = Math.min(1, (relChroma - 0.1) / (0.19 - 0.1));
-          const st = Math.min(1, (relSat - 0.24) / (0.38 - 0.24));
-          const colorWeight =
-            ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
-          const curLum = relL[i] * 255;
-          const inkDark =
-            sl >= 0.88 ? 255 : Math.pow(Math.max(0, sl / 0.88), 1.55) * 255;
-          const chromaBoost = 1.75;
-          const colR = Math.max(
-            0,
-            Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
-          );
-          const colG = Math.max(
-            0,
-            Math.min(255, inkDark + (ng * 255 - curLum) * chromaBoost)
-          );
-          const colB = Math.max(
-            0,
-            Math.min(255, inkDark + (nb * 255 - curLum) * chromaBoost)
-          );
-          const invW = 1 - colorWeight;
-          outRGB[oIdx] = targetLum * invW + colR * colorWeight;
-          outRGB[oIdx + 1] = targetLum * invW + colG * colorWeight;
-          outRGB[oIdx + 2] = targetLum * invW + colB * colorWeight;
         }
       }
     }
@@ -2673,43 +2868,58 @@ function normalizeIlluminationAndScan(
     }
   }
 
-  // Restraint post-curve edge polish (threshold >= 10 prevents re-introducing ringing halos)
-  const sharpAmt = mode === 'soft' ? 0.18 : 0.14;
-  for (let y = 1; y < h - 1; y++) {
-    const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const i = row + x;
+  // Restraint post-curve edge polish only for tonal modes (white-paper 'color' already uses
+  // pre-curve sharpening + tight anti-aliased curve so skipping prevents speckle re-amplification)
+  const sharpAmt = mode === 'soft' ? 0.18 : isColoredPaper ? 0.14 : 0;
+  if (sharpAmt > 0) {
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const o = i * 3;
+        const p = i * 4;
+        const tl = (i - w - 1) * 3;
+        const tc = (i - w) * 3;
+        const tr = (i - w + 1) * 3;
+        const ml = (i - 1) * 3;
+        const mr = (i + 1) * 3;
+        const bl = (i + w - 1) * 3;
+        const bc = (i + w) * 3;
+        const br = (i + w + 1) * 3;
+
+        for (let c = 0; c < 3; c++) {
+          const center = outRGB[o + c];
+          const blur =
+            (outRGB[tl + c] +
+              2 * outRGB[tc + c] +
+              outRGB[tr + c] +
+              2 * outRGB[ml + c] +
+              4 * center +
+              2 * outRGB[mr + c] +
+              outRGB[bl + c] +
+              2 * outRGB[bc + c] +
+              outRGB[br + c]) /
+            16;
+          const diff = center - blur;
+          const v =
+            Math.abs(diff) > 10 && (center < 250 || blur < 250)
+              ? center + diff * sharpAmt
+              : center;
+          d[p + c] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+        }
+      }
+    }
+  } else {
+    const total = w * h;
+    for (let i = 0; i < total; i++) {
       const o = i * 3;
       const p = i * 4;
-      const tl = (i - w - 1) * 3;
-      const tc = (i - w) * 3;
-      const tr = (i - w + 1) * 3;
-      const ml = (i - 1) * 3;
-      const mr = (i + 1) * 3;
-      const bl = (i + w - 1) * 3;
-      const bc = (i + w) * 3;
-      const br = (i + w + 1) * 3;
-
-      for (let c = 0; c < 3; c++) {
-        const center = outRGB[o + c];
-        const blur =
-          (outRGB[tl + c] +
-            2 * outRGB[tc + c] +
-            outRGB[tr + c] +
-            2 * outRGB[ml + c] +
-            4 * center +
-            2 * outRGB[mr + c] +
-            outRGB[bl + c] +
-            2 * outRGB[bc + c] +
-            outRGB[br + c]) /
-          16;
-        const diff = center - blur;
-        const v =
-          Math.abs(diff) > 10 && (center < 250 || blur < 250)
-            ? center + diff * sharpAmt
-            : center;
-        d[p + c] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
-      }
+      const r = outRGB[o];
+      const g = outRGB[o + 1];
+      const b = outRGB[o + 2];
+      d[p] = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
+      d[p + 1] = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
+      d[p + 2] = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
     }
   }
 
@@ -2730,6 +2940,7 @@ function normalizeIlluminationAndScan(
   }
 
   if (!isColoredPaper && mode === 'color') {
+    healStrokePinholesBuffer(d, w, h);
     despeckleIsolatedDustBuffer(d, w, h);
     cleanBorderRimBuffer(d, w, h);
   }
