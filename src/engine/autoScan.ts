@@ -1654,8 +1654,12 @@ export function mapLocalInkTone(
   const blackMix = preset === 'bw' ? 0.5 : 0.46;
   const gamma = preset === 'bw' ? 1.75 : 1.8;
 
-  const whitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
-  const blackPt = Math.min(blackCeil, whitePt - minSpan, Math.max(blackFloor, li + (whitePt - li) * blackMix));
+  const rawWhitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
+  const boostedBlackPt = Math.min(blackCeil, rawWhitePt - minSpan, Math.max(blackFloor, li + (rawWhitePt - li) * blackMix));
+  // Taper adaptive black-point lift when even the darkest nearby sample is faint paper crease (> 0.775)
+  const faintFade = li <= 0.775 ? 1 : Math.max(0, (0.83 - li) / (0.83 - 0.775));
+  const whitePt = 0.86 + (rawWhitePt - 0.86) * faintFade;
+  const blackPt = blackFloor + (boostedBlackPt - blackFloor) * faintFade;
 
   if (sharpRel <= blackPt) return 0;
   if (sharpRel >= whitePt) return 255;
@@ -2779,8 +2783,8 @@ function normalizeIlluminationAndScan(
             outRGB[oIdx + 1] = targetLum;
             outRGB[oIdx + 2] = targetLum;
           } else {
-            const ct = Math.min(1, (relChroma - 0.1) / (0.19 - 0.1));
-            const st = Math.min(1, (relSat - 0.24) / (0.38 - 0.24));
+            const ct = Math.min(1, (relChroma - 0.1) / (0.155 - 0.1));
+            const st = Math.min(1, (relSat - 0.24) / (0.32 - 0.24));
             const colorWeight =
               ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
             const curLum = relL[i] * 255;

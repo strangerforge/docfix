@@ -838,6 +838,8 @@ describe('DocFix v2 feature engines', () => {
     expect(mapLocalInkTone(0.84, 0.3, 'bw')).toBe(255);
     expect(mapLocalInkTone(0.9, 0.78, 'bw')).toBe(255);
     expect(mapLocalInkTone(0.9, 0.78, 'color')).toBe(255);
+    // Faint wide paper crease without a genuine ink core nearby must not snap to solid black
+    expect(mapLocalInkTone(0.83, 0.825, 'bw')).toBeGreaterThan(200);
 
     // 2. computeLocalInkEnvelope rejects a single isolated dark pixel but captures a thin 1px line
     const w = 32;
