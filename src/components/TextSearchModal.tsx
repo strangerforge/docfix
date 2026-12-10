@@ -37,6 +37,8 @@ interface TextSearchModalProps {
     scope: 'page' | 'all'
   ) => Promise<void>;
   onScanAllPagesOcr: () => Promise<void>;
+  onOpenExcelStudio?: () => void;
+  onOpenWordStudio?: () => void;
 }
 
 export const TextSearchModal: React.FC<TextSearchModalProps> = ({
@@ -49,7 +51,9 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
   onClose,
   onJumpToRegion,
   onReplaceAll,
-  onScanAllPagesOcr
+  onScanAllPagesOcr,
+  onOpenExcelStudio,
+  onOpenWordStudio
 }) => {
   const isEn = uiLanguage === 'en';
   const [tab, setTab] = useState<'search' | 'copy' | 'table'>('search');
@@ -485,6 +489,35 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                       {isEn ? 'Download .csv' : '.csv İndir'}
                     </button>
                   </div>
+
+                  {(onOpenExcelStudio || onOpenWordStudio) && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      {onOpenExcelStudio && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenExcelStudio();
+                          }}
+                          className="py-2 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition"
+                        >
+                          {isEn ? 'Edit Grid & Export .xlsx →' : 'Tabloyu Düzenle & .xlsx →'}
+                        </button>
+                      )}
+                      {onOpenWordStudio && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenWordStudio();
+                          }}
+                          className="py-2 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/35 text-blue-700 dark:text-blue-300 text-xs font-semibold transition"
+                        >
+                          {isEn ? 'Convert to Word (.docx) →' : "Word'e Dönüştür (.docx) →"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>

@@ -16,6 +16,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FileText,
   Highlighter,
   ImagePlus,
@@ -133,6 +134,8 @@ import { ExportOptions, SaveExportModal } from './components/SaveExportModal';
 import { SignatureStampModal } from './components/SignatureStampModal';
 import { PdfPagesModal } from './components/PdfPagesModal';
 import { TextSearchModal } from './components/TextSearchModal';
+import { ExcelConvertModal } from './components/ExcelConvertModal';
+import { WordConvertModal } from './components/WordConvertModal';
 import { ArchiveDrawer } from './components/ArchiveDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { WatermarkModal } from './components/WatermarkModal';
@@ -274,6 +277,9 @@ export default function App() {
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [pagesModalOpen, setPagesModalOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [wordModalOpen, setWordModalOpen] = useState(false);
+  const pendingConvertTargetRef = useRef<'excel' | 'word' | null>(null);
   const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
   const [piiModalOpen, setPiiModalOpen] = useState(false);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -349,6 +355,8 @@ export default function App() {
         else if (signatureModalOpen) setSignatureModalOpen(false);
         else if (pagesModalOpen) setPagesModalOpen(false);
         else if (searchModalOpen) setSearchModalOpen(false);
+        else if (excelModalOpen) setExcelModalOpen(false);
+        else if (wordModalOpen) setWordModalOpen(false);
         else if (saveModalOpen) setSaveModalOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (archiveOpen) setArchiveOpen(false);
@@ -428,6 +436,8 @@ export default function App() {
     signatureModalOpen,
     pagesModalOpen,
     searchModalOpen,
+    excelModalOpen,
+    wordModalOpen,
     autoMenuOpen,
     saveModalOpen,
     settingsOpen,
@@ -558,6 +568,13 @@ export default function App() {
           );
         } else {
           notify(`${regions.length} seçilebilir metin bulundu.`);
+        }
+
+        if (pendingConvertTargetRef.current) {
+          const target = pendingConvertTargetRef.current;
+          pendingConvertTargetRef.current = null;
+          if (target === 'excel') setExcelModalOpen(true);
+          else if (target === 'word') setWordModalOpen(true);
         }
       } catch (err) {
         if (ocrJobIdRef.current !== jobId) return;
@@ -3518,6 +3535,30 @@ export default function App() {
                   <Layers className="w-4 h-4 text-[var(--ink-muted)]" />
                   {t('batchProcess')}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    pendingConvertTargetRef.current = 'excel';
+                    fileInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-medium text-sm transition"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  {t('toExcel')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    pendingConvertTargetRef.current = 'word';
+                    fileInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 border border-blue-500/35 text-blue-700 dark:text-blue-300 font-medium text-sm transition"
+                >
+                  <FileText className="w-4 h-4" />
+                  {t('toWord')}
+                </button>
               </div>
 
               <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)]">
@@ -3969,6 +4010,24 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setExcelModalOpen(true)}
+                className={dockBtn(excelModalOpen)}
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+                <span>{t('toExcel')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWordModalOpen(true)}
+                className={dockBtn(wordModalOpen)}
+              >
+                <FileText className="w-4 h-4 text-blue-500" />
+                <span>{t('toWord')}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPagesModalOpen(true)}
                 className={dockBtn(false)}
               >
@@ -4211,6 +4270,34 @@ export default function App() {
         onJumpToRegion={handleJumpToRegion}
         onReplaceAll={handleReplaceAll}
         onScanAllPagesOcr={handleScanAllPagesOcr}
+        onOpenExcelStudio={() => setExcelModalOpen(true)}
+        onOpenWordStudio={() => setWordModalOpen(true)}
+      />
+
+      <ExcelConvertModal
+        open={excelModalOpen}
+        pages={doc?.pages ?? []}
+        activePageIndex={doc?.activePageIndex ?? 0}
+        docName={doc?.name ?? 'belge'}
+        uiLanguage={lang}
+        busy={actionBusy || ocrLoading}
+        onClose={() => setExcelModalOpen(false)}
+        onScanAllPagesOcr={handleScanAllPagesOcr}
+        onAppendFiles={handleAppendFiles}
+        onNotify={notify}
+      />
+
+      <WordConvertModal
+        open={wordModalOpen}
+        pages={doc?.pages ?? []}
+        activePageIndex={doc?.activePageIndex ?? 0}
+        docName={doc?.name ?? 'belge'}
+        uiLanguage={lang}
+        busy={actionBusy || ocrLoading}
+        onClose={() => setWordModalOpen(false)}
+        onScanAllPagesOcr={handleScanAllPagesOcr}
+        onAppendFiles={handleAppendFiles}
+        onNotify={notify}
       />
 
       <WatermarkModal
