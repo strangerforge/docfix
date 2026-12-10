@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   ImagePlus,
   PenTool,
@@ -55,7 +56,8 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
   const [stampBorder, setStampBorder] = useState(true);
 
   const [rawUploadUrl, setRawUploadUrl] = useState<string | null>(null);
-  const [uploadTint, setUploadTint] = useState<'original' | InkChoice>('original');
+  const [uploadTint, setUploadTint] = useState<'original' | InkChoice>('blue');
+  const [extractSensitivity, setExtractSensitivity] = useState(0.5);
   const [extractedStamp, setExtractedStamp] = useState<{
     dataUrl: string;
     width: number;
@@ -65,6 +67,7 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
   const padCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraSignInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayStr = useMemo(
     () =>
@@ -103,7 +106,7 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
       return;
     }
     let cancelled = false;
-    extractTransparentSignatureFromImage(rawUploadUrl, uploadTint)
+    extractTransparentSignatureFromImage(rawUploadUrl, uploadTint, extractSensitivity)
       .then((res) => {
         if (!cancelled) setExtractedStamp(res);
       })
@@ -111,7 +114,7 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [rawUploadUrl, uploadTint]);
+  }, [rawUploadUrl, uploadTint, extractSensitivity]);
 
   if (!open) return null;
 
@@ -246,7 +249,7 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
             [
               { id: 'draw', label: 'Çiz' },
               { id: 'preset', label: 'Hazır Kaşe' },
-              { id: 'upload', label: 'Ayıkla' },
+              { id: 'upload', label: 'Kağıttan Al' },
               { id: 'saved', label: `Kayıtlı (${savedSignatures.length})` }
             ] as const
           ).map((t) => (
@@ -469,17 +472,48 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
                 }}
               />
 
-              <button
-                type="button"
-                onClick={() => uploadInputRef.current?.click()}
-                className="w-full py-6 px-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] flex flex-col items-center gap-2 text-xs text-[var(--ink-secondary)] transition"
-              >
-                <ImagePlus className="w-6 h-6 text-[var(--ink-primary)]" />
-                <span className="font-medium text-[var(--ink-primary)]">
-                  Kağıda atılmış imza veya kaşe fotoğrafı seçin
-                </span>
-                <span>Gölgeli kağıt arka planı yerel aydınlatmayla otomatik şeffaflaştırılır</span>
-              </button>
+              <input
+                ref={cameraSignInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const r = new FileReader();
+                  r.onload = () => {
+                    if (typeof r.result === 'string') setRawUploadUrl(r.result);
+                  };
+                  r.readAsDataURL(f);
+                  e.target.value = '';
+                }}
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="py-4 px-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] flex flex-col items-center gap-1.5 text-xs text-[var(--ink-secondary)] transition"
+                >
+                  <ImagePlus className="w-5 h-5 text-[var(--ink-primary)]" />
+                  <span className="font-medium text-[var(--ink-primary)]">
+                    Fotoğraftan Seç
+                  </span>
+                  <span className="text-[10px]">Kağıttaki imza / kaşe</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cameraSignInputRef.current?.click()}
+                  className="py-4 px-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] flex flex-col items-center gap-1.5 text-xs text-[var(--ink-secondary)] transition"
+                >
+                  <Camera className="w-5 h-5 text-blue-500" />
+                  <span className="font-medium text-[var(--ink-primary)]">
+                    Kamerayla Çek
+                  </span>
+                  <span className="text-[10px]">Islak imzayı şeffaf çıkar</span>
+                </button>
+              </div>
 
               {extractedStamp && (
                 <div className="space-y-3">
@@ -507,7 +541,34 @@ export const SignatureStampModal: React.FC<SignatureStampModalProps> = ({
                     ))}
                   </div>
 
-                  <div className="p-4 rounded-xl bg-white border border-[var(--border-subtle)] flex items-center justify-center min-h-[120px]">
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-[var(--ink-secondary)]">
+                      <span>Kağıt Temizleme Hassasiyeti</span>
+                      <span className="tabular-nums text-[var(--ink-primary)]">
+                        %{Math.round(extractSensitivity * 100)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={0.85}
+                      step={0.05}
+                      value={extractSensitivity}
+                      onChange={(e) => setExtractSensitivity(Number(e.target.value))}
+                      className="w-full"
+                    />
+                  </label>
+
+                  <div
+                    className="p-4 rounded-xl border border-[var(--border-subtle)] flex items-center justify-center min-h-[120px]"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(45deg, #e5e7eb 25%, transparent 25%), linear-gradient(-45deg, #e5e7eb 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e5e7eb 75%), linear-gradient(-45deg, transparent 75%, #e5e7eb 75%)',
+                      backgroundSize: '16px 16px',
+                      backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                      backgroundColor: '#ffffff'
+                    }}
+                  >
                     <img
                       src={extractedStamp.dataUrl}
                       alt="Şeffaf İmza Önizleme"

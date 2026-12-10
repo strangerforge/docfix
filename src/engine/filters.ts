@@ -415,7 +415,8 @@ export function applyRedactionOnCanvas(
  */
 export async function extractTransparentSignatureFromImage(
   dataUrl: string,
-  inkColorOverride?: 'original' | 'blue' | 'black' | 'red'
+  inkColorOverride?: 'original' | 'blue' | 'black' | 'red',
+  sensitivity: number = 0.5
 ): Promise<{ dataUrl: string; width: number; height: number }> {
   const img = await loadImage(dataUrl);
   const maxSide = 900;
@@ -503,8 +504,9 @@ export async function extractTransparentSignatureFromImage(
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
 
       const darkness = Math.max(0, localBg - lum) + chroma * 0.48;
-      const low = 22;
-      const high = Math.max(64, localBg * 0.45);
+      const clampedSens = Math.max(0.1, Math.min(0.95, sensitivity));
+      const low = Math.round(10 + clampedSens * 34); // default 0.5 -> ~27
+      const high = Math.max(low + 26, Math.round(localBg * (0.28 + clampedSens * 0.34)));
 
       let alpha = 0;
       if (alreadyTransparent && origA > 0.15) {

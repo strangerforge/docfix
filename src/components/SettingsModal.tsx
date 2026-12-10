@@ -7,7 +7,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { AppSettings, AutoScanMode, OcrLanguage } from '../types';
+import { AppSettings, AutoScanMode, OcrLanguage, UiLanguage } from '../types';
 import { supportsLocalFolderPicker } from '../storage/archiveDb';
 
 interface SettingsModalProps {
@@ -34,12 +34,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!open) return null;
 
   const canPickFolder = supportsLocalFolderPicker();
+  const isEn = settings.uiLanguage === 'en';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Ayarlar"
+      aria-label={isEn ? 'Settings' : 'Ayarlar'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -47,21 +48,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div className="w-full sm:max-w-lg bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-t-2xl sm:rounded-2xl max-h-[88vh] flex flex-col shadow-[var(--shadow-popover)] animate-sheet-in">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
-          <h3 className="text-base font-semibold text-[var(--ink-primary)]">Ayarlar</h3>
+          <h3 className="text-base font-semibold text-[var(--ink-primary)]">
+            {isEn ? 'Settings' : 'Ayarlar'}
+          </h3>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition"
-            aria-label="Kapat"
+            aria-label={isEn ? 'Close' : 'Kapat'}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6 safe-pb">
+          {/* UI Language */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              {isEn ? 'Interface Language' : 'Arayüz Dili'}
+            </h4>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'tr', label: '🇹🇷 Türkçe' },
+                  { id: 'en', label: '🇬🇧 English' }
+                ] as Array<{ id: UiLanguage; label: string }>
+              ).map((lang) => (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, uiLanguage: lang.id })}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                    settings.uiLanguage === lang.id
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Theme */}
           <div className="space-y-2.5">
-            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">Görünüm</h4>
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              {isEn ? 'Appearance' : 'Görünüm'}
+            </h4>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -73,7 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 <Moon className="w-3.5 h-3.5" />
-                Koyu Mod
+                {isEn ? 'Dark Mode' : 'Koyu Mod'}
               </button>
               <button
                 type="button"
@@ -85,7 +118,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 <Sun className="w-3.5 h-3.5" />
-                Açık Mod
+                {isEn ? 'Light Mode' : 'Açık Mod'}
               </button>
             </div>
           </div>
@@ -93,14 +126,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Default AutoScan Mode */}
           <div className="space-y-2.5">
             <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
-              Otomatik Düzelt Varsayılan Modu
+              {isEn ? 'Default Auto-Scan Mode' : 'Otomatik Düzelt Varsayılan Modu'}
             </h4>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'color', label: 'Renkli Belge' },
-                  { id: 'bw', label: 'Siyah-Beyaz' },
-                  { id: 'soft', label: 'Gölge Sil' }
+                  { id: 'color', label: isEn ? 'Color Document' : 'Renkli Belge' },
+                  { id: 'bw', label: isEn ? 'Black & White' : 'Siyah-Beyaz' },
+                  { id: 'soft', label: isEn ? 'Soft Shadow' : 'Gölge Sil' },
+                  { id: 'adaptive', label: isEn ? 'Adaptive Clean' : 'Adaptif Işık' }
                 ] as Array<{ id: AutoScanMode; label: string }>
               ).map((opt) => (
                 <button

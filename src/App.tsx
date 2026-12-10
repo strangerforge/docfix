@@ -11,6 +11,7 @@ import {
   Cpu,
   Crop,
   Download,
+  Droplets,
   ChevronDown,
   Eraser,
   Eye,
@@ -18,21 +19,27 @@ import {
   FileText,
   Highlighter,
   ImagePlus,
+  Keyboard,
+  Languages,
   Layers,
   Moon,
+  QrCode,
   Redo2,
   RefreshCw,
+  ScanSearch,
   ScanText,
   Search,
   Settings,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   SquareDashedMousePointer,
   Stamp,
   Sun,
   Type,
   Undo2,
   Upload,
+  UserCheck,
   Wand2
 } from 'lucide-react';
 import {
@@ -42,18 +49,22 @@ import {
   ArchivedItem,
   AutoScanMode,
   BoundingBox,
+  CanvasLayer,
   DEFAULT_ADJUSTMENTS,
   DocumentPage,
   HistorySnapshot,
   ImageAdjustments,
+  PiiMatch,
   Point2D,
   QuadCorners,
   RedactStyle,
   SavedSignature,
   StampPlacement,
   TextRegion,
-  TextStyle
+  TextStyle,
+  WatermarkConfig
 } from './types';
+import { tr } from './i18n/translations';
 import { runLocalOcr } from './engine/ocr';
 import { analyzeTextRegion, RegionAnalysis } from './engine/styleDetector';
 import {
@@ -65,22 +76,32 @@ import { renderReplacementText } from './engine/textRenderer';
 import {
   applyAdjustmentsToDataUrl,
   applyRedactionOnCanvas,
-  compositeStampOntoDataUrl,
   createThumbnail,
   cropDataUrl,
-  drawAnnotationOnCanvas,
   loadImage,
   rotateDataUrl90
 } from './engine/filters';
 import {
+  adaptiveShadowCleanDataUrl,
   autoEnhanceDocumentDataUrl,
   combineTwoPagesToA4,
   detectDocumentQuadForDataUrl,
+  fitImageToA4DataUrl,
   flipDataUrl,
   rotateDataUrlByAngle,
   warpPerspectiveDataUrl
 } from './engine/autoScan';
-import { exportPagesToPdfBlob, loadPdfPages } from './engine/pdfHandler';
+import {
+  exportPagesToPdfBlob,
+  loadPdfPages,
+  PdfPasswordRequiredError
+} from './engine/pdfHandler';
+import { applyWatermarkToDataUrl } from './engine/watermark';
+import { flattenPageDataUrl } from './engine/layers';
+import {
+  denoiseDocumentDataUrl,
+  superResolveDocumentDataUrl
+} from './engine/localEnhance';
 import {
   blobToDataUrl,
   clearAllArchivedItems,
@@ -114,6 +135,15 @@ import { PdfPagesModal } from './components/PdfPagesModal';
 import { TextSearchModal } from './components/TextSearchModal';
 import { ArchiveDrawer } from './components/ArchiveDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { WatermarkModal } from './components/WatermarkModal';
+import { PiiRedactModal } from './components/PiiRedactModal';
+import { PdfPasswordModal } from './components/PdfPasswordModal';
+import { LayersPanel } from './components/LayersPanel';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import { BatchModal } from './components/BatchModal';
+import { QrModal } from './components/QrModal';
+import { FormProfilesModal } from './components/FormProfilesModal';
+import { LocalEnhanceModal } from './components/LocalEnhanceModal';
 
 const SETTINGS_KEY = 'belgemetin-settings-v1';
 const MAX_UNDO = 15;
@@ -152,8 +182,11 @@ function loadSavedSettings(): AppSettings {
       const parsed = JSON.parse(raw);
       return {
         theme: parsed.theme === 'light' ? 'light' : 'dark',
+        uiLanguage: parsed.uiLanguage === 'en' ? 'en' : 'tr',
         autoScanMode:
-          parsed.autoScanMode === 'bw' || parsed.autoScanMode === 'soft'
+          parsed.autoScanMode === 'bw' ||
+          parsed.autoScanMode === 'soft' ||
+          parsed.autoScanMode === 'adaptive'
             ? parsed.autoScanMode
             : 'color',
         ocrLanguage:
@@ -172,6 +205,7 @@ function loadSavedSettings(): AppSettings {
   }
   return {
     theme: 'dark',
+    uiLanguage: 'tr',
     autoScanMode: 'color',
     ocrLanguage: 'tur+eng',
     ocrGranularity: 'line',
@@ -181,6 +215,8 @@ function loadSavedSettings(): AppSettings {
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
+  const lang = settings.uiLanguage;
+  const t = (key: Parameters<typeof tr>[1]) => tr(lang, key);
   const [doc, setDoc] = useState<ActiveDocument | null>(null);
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
   const [showBoxes, setShowBoxes] = useState(true);
@@ -238,6 +274,19 @@ export default function App() {
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [pagesModalOpen, setPagesModalOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
+  const [piiModalOpen, setPiiModalOpen] = useState(false);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [formProfilesOpen, setFormProfilesOpen] = useState(false);
+  const [localEnhanceOpen, setLocalEnhanceOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [showLayersPanel, setShowLayersPanel] = useState(false);
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [pdfPasswordPrompt, setPdfPasswordPrompt] = useState<{
+    file: File;
+    incorrect: boolean;
+  } | null>(null);
   const [cameraAppendMode, setCameraAppendMode] = useState(false);
   const [angleDeg, setAngleDeg] = useState(0);
   const [savedDraft, setSavedDraft] = useState<{
@@ -277,33 +326,104 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Global Escape key handler for calm desktop ergonomics
+  // Global Escape & keyboard shortcuts handler for calm desktop ergonomics
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (cameraOpen) setCameraOpen(false);
-      else if (signatureModalOpen) setSignatureModalOpen(false);
-      else if (pagesModalOpen) setPagesModalOpen(false);
-      else if (searchModalOpen) setSearchModalOpen(false);
-      else if (saveModalOpen) setSaveModalOpen(false);
-      else if (settingsOpen) setSettingsOpen(false);
-      else if (archiveOpen) setArchiveOpen(false);
-      else if (autoMenuOpen) setAutoMenuOpen(false);
-      else if (toolMode === 'pick-style') setToolMode('select');
-      else if (editingRegionId) {
-        closeEditing();
-      } else if (showFiltersPanel) {
-        setShowFiltersPanel(false);
-        setAdjustments(DEFAULT_ADJUSTMENTS);
-      } else if (toolMode !== 'select') {
-        cancelTool();
-      } else if (selectedRegionId) {
-        setSelectedRegionId(null);
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (pdfPasswordPrompt) setPdfPasswordPrompt(null);
+        else if (shortcutsOpen) setShortcutsOpen(false);
+        else if (watermarkModalOpen) setWatermarkModalOpen(false);
+        else if (piiModalOpen) setPiiModalOpen(false);
+        else if (batchModalOpen) setBatchModalOpen(false);
+        else if (qrModalOpen) setQrModalOpen(false);
+        else if (formProfilesOpen) setFormProfilesOpen(false);
+        else if (localEnhanceOpen) setLocalEnhanceOpen(false);
+        else if (cameraOpen) setCameraOpen(false);
+        else if (signatureModalOpen) setSignatureModalOpen(false);
+        else if (pagesModalOpen) setPagesModalOpen(false);
+        else if (searchModalOpen) setSearchModalOpen(false);
+        else if (saveModalOpen) setSaveModalOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (archiveOpen) setArchiveOpen(false);
+        else if (autoMenuOpen) setAutoMenuOpen(false);
+        else if (showLayersPanel) setShowLayersPanel(false);
+        else if (toolMode === 'pick-style') setToolMode('select');
+        else if (editingRegionId) {
+          closeEditing();
+        } else if (showFiltersPanel) {
+          setShowFiltersPanel(false);
+          setAdjustments(DEFAULT_ADJUSTMENTS);
+        } else if (toolMode !== 'select') {
+          cancelTool();
+        } else if (selectedLayerId) {
+          setSelectedLayerId(null);
+        } else if (selectedRegionId) {
+          setSelectedRegionId(null);
+        }
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (!doc) return;
+
+      // Single-key tool shortcuts (when no modifier key is pressed)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'v') {
+          e.preventDefault();
+          cancelTool();
+        } else if (k === 'b') {
+          e.preventDefault();
+          toggleTool('brush');
+        } else if (k === 't') {
+          e.preventDefault();
+          toggleTool('add-text');
+        } else if (k === 'r') {
+          e.preventDefault();
+          toggleTool('redact');
+        } else if (k === 'h') {
+          e.preventDefault();
+          toggleTool('annotate');
+        } else if (k === 'k') {
+          e.preventDefault();
+          toggleTool('clone');
+        } else if (k === 'c') {
+          e.preventDefault();
+          toggleTool('crop');
+        } else if (k === 'w') {
+          e.preventDefault();
+          setWatermarkModalOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    doc,
+    pdfPasswordPrompt,
+    shortcutsOpen,
+    watermarkModalOpen,
+    piiModalOpen,
+    batchModalOpen,
+    qrModalOpen,
+    formProfilesOpen,
+    localEnhanceOpen,
+    showLayersPanel,
+    selectedLayerId,
     cameraOpen,
     signatureModalOpen,
     pagesModalOpen,
@@ -325,6 +445,7 @@ export default function App() {
       // ignore
     }
     document.documentElement.dataset.theme = settings.theme;
+    document.documentElement.lang = settings.uiLanguage;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute(
@@ -373,6 +494,7 @@ export default function App() {
         width: page.width,
         height: page.height,
         regions: cloneRegions(page.regions),
+        layers: (page.layers ?? []).map((l) => ({ ...l })),
         label
       };
     },
@@ -511,7 +633,7 @@ export default function App() {
     [runOcrForPage]
   );
 
-  const handleFileSelected = async (file: File) => {
+  const handleFileSelected = async (file: File, pdfPassword?: string) => {
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
@@ -520,14 +642,19 @@ export default function App() {
       setOcrStatusText('PDF sayfaları açılıyor...');
       setOcrProgress(0.15);
       try {
-        const pages = await loadPdfPages(file, (cur, tot) => {
-          setOcrStatusText(`PDF hazırlanıyor (Sayfa ${cur}/${tot})...`);
-          setOcrProgress(cur / tot);
-        });
+        const pages = await loadPdfPages(
+          file,
+          (cur, tot) => {
+            setOcrStatusText(`PDF hazırlanıyor (Sayfa ${cur}/${tot})...`);
+            setOcrProgress(cur / tot);
+          },
+          pdfPassword
+        );
         if (pages.length === 0) {
           throw new Error('PDF içinde okunabilir sayfa bulunamadı.');
         }
 
+        setPdfPasswordPrompt(null);
         const newDoc: ActiveDocument = {
           id: `pdf-${Date.now()}`,
           name: file.name,
@@ -543,9 +670,11 @@ export default function App() {
         setUndoStack([]);
         setRedoStack([]);
         setSelectedRegionId(null);
+        setSelectedLayerId(null);
         setEditingRegionId(null);
         setToolMode('select');
         setShowFiltersPanel(false);
+        setShowLayersPanel(false);
         setAdjustments(DEFAULT_ADJUSTMENTS);
         setAutoFixNotice(null);
         setActiveStamp(null);
@@ -555,6 +684,13 @@ export default function App() {
         runOcrForPage(pages[0].currentDataUrl, 0);
       } catch (err) {
         setOcrLoading(false);
+        if (err instanceof PdfPasswordRequiredError) {
+          setPdfPasswordPrompt({
+            file,
+            incorrect: err.reason === 'incorrect'
+          });
+          return;
+        }
         notify(
           err instanceof Error ? err.message : 'PDF dosyası açılamadı.',
           'error'
@@ -572,6 +708,31 @@ export default function App() {
     reader.onerror = () => notify('Fotoğraf dosyası okunamadı.', 'error');
     reader.readAsDataURL(file);
   };
+
+  // PWA File Handling API ("Open With → DocFix" on Windows / macOS / ChromeOS)
+  useEffect(() => {
+    const win = window as unknown as {
+      launchQueue?: {
+        setConsumer: (
+          cb: (params: {
+            files?: Array<{ getFile: () => Promise<File> }>;
+          }) => void
+        ) => void;
+      };
+    };
+    if (!win.launchQueue?.setConsumer) return;
+    win.launchQueue.setConsumer(async (launchParams) => {
+      if (!launchParams?.files || launchParams.files.length === 0) return;
+      try {
+        const first = await launchParams.files[0].getFile();
+        if (first) {
+          await handleFileSelected(first);
+        }
+      } catch {
+        // ignore invalid launch handles
+      }
+    });
+  }, []);
 
   const handleStartEditRegion = useCallback(
     async (region: TextRegion, pageOverride?: DocumentPage) => {
@@ -839,7 +1000,8 @@ export default function App() {
               originalDataUrl: originalUrl,
               width: last.width,
               height: last.height,
-              regions: last.regions
+              regions: last.regions,
+              layers: last.layers ?? []
             }
           : p
       );
@@ -874,7 +1036,8 @@ export default function App() {
               originalDataUrl: originalUrl,
               width: next.width,
               height: next.height,
-              regions: next.regions
+              regions: next.regions,
+              layers: next.layers ?? []
             }
           : p
       );
@@ -1345,16 +1508,20 @@ export default function App() {
       return exportPagesToPdfBlob(pages, {
         quality: opts.pdfQuality,
         searchable: opts.searchablePdf,
-        maxBytes: opts.maxPdfBytes
+        maxBytes: opts.maxPdfBytes,
+        footerPageNumbers: opts.footerPageNumbers,
+        footerDate: opts.footerDate
       });
     }
-    return dataUrlToImageBlob(activePage.currentDataUrl, opts.format);
+    const flattenedUrl = await flattenPageDataUrl(activePage);
+    return dataUrlToImageBlob(flattenedUrl, opts.format);
   };
 
   const handleCopyImageToClipboard = async (): Promise<boolean> => {
     if (!activePage) return false;
     try {
-      const blob = await dataUrlToImageBlob(activePage.currentDataUrl, 'png');
+      const flattenedUrl = await flattenPageDataUrl(activePage);
+      const blob = await dataUrlToImageBlob(flattenedUrl, 'png');
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
         notify('Bu tarayıcı görseli doğrudan panoya kopyalamayı desteklemiyor.', 'error');
         return false;
@@ -1368,8 +1535,9 @@ export default function App() {
     }
   };
 
-  const handlePrintDocument = () => {
+  const handlePrintDocument = async () => {
     if (!doc) return;
+    const flattenedPages = await Promise.all(doc.pages.map((p) => flattenPageDataUrl(p)));
     const win = window.open('', '_blank', 'width=900,height=1100');
     if (!win) {
       window.print();
@@ -1391,12 +1559,12 @@ export default function App() {
     printDoc.head.prepend(titleEl);
 
     const fragment = printDoc.createDocumentFragment();
-    for (const p of doc.pages) {
-      if (!p.currentDataUrl.startsWith('data:image/')) continue;
+    for (const url of flattenedPages) {
+      if (!url.startsWith('data:image/')) continue;
       const wrapper = printDoc.createElement('div');
       wrapper.className = 'page';
       const img = printDoc.createElement('img');
-      img.src = p.currentDataUrl;
+      img.src = url;
       img.alt = 'Document page';
       wrapper.appendChild(img);
       fragment.appendChild(wrapper);
@@ -1906,19 +2074,42 @@ export default function App() {
     if (!activePage || actionBusy) return;
     setActionBusy(true);
     try {
-      const snap = await makeSnapshot(activePage, 'İşaretleme eklendi');
-      const img = await loadImage(activePage.currentDataUrl);
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas oluşturulamadı.');
-      ctx.drawImage(img, 0, 0);
-      drawAnnotationOnCanvas(ctx, tool, start, end, color, strokeWidth);
-      const nextUrl = canvas.toDataURL('image/png');
+      const snap = await makeSnapshot(activePage, 'İşaretleme katmanı eklendi');
+      const newLayer: CanvasLayer = {
+        id: `layer-annot-${Date.now()}`,
+        kind: 'annotation',
+        label:
+          tool === 'check'
+            ? 'Onay İşareti'
+            : tool === 'cross'
+            ? 'Çarpı İşareti'
+            : tool === 'highlight'
+            ? 'Fosforlu Vurgu'
+            : tool === 'circle'
+            ? 'Daire'
+            : tool === 'arrow'
+            ? 'Ok'
+            : 'Çizgi',
+        visible: true,
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.max(10, Math.abs(end.x - start.x)),
+        height: Math.max(10, Math.abs(end.y - start.y)),
+        rotation: 0,
+        opacity: 1,
+        annotationTool: tool,
+        start,
+        end,
+        color,
+        strokeWidth
+      };
       commitUndoSnapshot(snap);
-      updateActivePage((p) => ({ ...p, currentDataUrl: nextUrl }));
-      notify('İşaretleme belgeye eklendi.');
+      updateActivePage((p) => ({
+        ...p,
+        layers: [...(p.layers ?? []), newLayer]
+      }));
+      setSelectedLayerId(newLayer.id);
+      notify('İşaretleme düzenlenebilir katman olarak eklendi.');
     } catch {
       notify('İşaretleme eklenemedi.', 'error');
     } finally {
@@ -2023,21 +2214,438 @@ export default function App() {
     if (!activePage || !activeStamp || actionBusy) return;
     setActionBusy(true);
     try {
-      const snap = await makeSnapshot(activePage, 'İmza / kaşe eklendi');
-      const nextUrl = await compositeStampOntoDataUrl(
-        activePage.currentDataUrl,
-        activeStamp
-      );
+      const snap = await makeSnapshot(activePage, 'İmza / kaşe katmanı eklendi');
+      const newLayer: CanvasLayer = {
+        id: `layer-stamp-${Date.now()}`,
+        kind: 'image',
+        label: 'İmza / Kaşe',
+        visible: true,
+        x: activeStamp.x,
+        y: activeStamp.y,
+        width: activeStamp.width,
+        height: activeStamp.height,
+        rotation: activeStamp.rotation,
+        opacity: activeStamp.opacity,
+        naturalBlend: activeStamp.naturalBlend,
+        dataUrl: activeStamp.dataUrl
+      };
       commitUndoSnapshot(snap);
-      updateActivePage((p) => ({ ...p, currentDataUrl: nextUrl }));
+      updateActivePage((p) => ({
+        ...p,
+        layers: [...(p.layers ?? []), newLayer]
+      }));
+      setSelectedLayerId(newLayer.id);
       setActiveStamp(null);
       setToolMode('select');
-      notify('İmza / kaşe belgeye basıldı.');
+      notify('İmza / kaşe düzenlenebilir katman olarak eklendi (Katmanlar panelinden yönetebilirsiniz).');
     } catch {
       notify('İmza eklenemedi.', 'error');
     } finally {
       setActionBusy(false);
     }
+  };
+
+  // ---------- Editable Canvas Layers ----------
+  const handleUpdateLayer = useCallback(
+    (layerId: string, patch: Partial<CanvasLayer>) => {
+      updateActivePage((p) => ({
+        ...p,
+        layers: (p.layers ?? []).map((l) =>
+          l.id === layerId ? { ...l, ...patch } : l
+        )
+      }));
+    },
+    [updateActivePage]
+  );
+
+  const handleMoveLayer = (layerId: string, direction: 'up' | 'down') => {
+    updateActivePage((p) => {
+      const list = [...(p.layers ?? [])];
+      const idx = list.findIndex((l) => l.id === layerId);
+      if (idx === -1) return p;
+      const target = direction === 'up' ? idx + 1 : idx - 1;
+      if (target < 0 || target >= list.length) return p;
+      const [moved] = list.splice(idx, 1);
+      list.splice(target, 0, moved);
+      return { ...p, layers: list };
+    });
+  };
+
+  const handleDeleteLayer = async (layerId: string) => {
+    if (!activePage) return;
+    const snap = await makeSnapshot(activePage, 'Katman silindi');
+    commitUndoSnapshot(snap);
+    updateActivePage((p) => ({
+      ...p,
+      layers: (p.layers ?? []).filter((l) => l.id !== layerId)
+    }));
+    if (selectedLayerId === layerId) setSelectedLayerId(null);
+    notify('Katman silindi.');
+  };
+
+  const handleFlattenLayers = async () => {
+    if (!activePage || !(activePage.layers && activePage.layers.length > 0)) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, 'Katmanlar düzleştirildi');
+      const nextUrl = await flattenPageDataUrl(activePage);
+      commitUndoSnapshot(snap);
+      updateActivePage((p) => ({
+        ...p,
+        currentDataUrl: nextUrl,
+        layers: []
+      }));
+      setSelectedLayerId(null);
+      notify('Tüm görünür katmanlar belgeye sabitlendi.');
+    } catch {
+      notify('Katmanlar birleştirilemedi.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // ---------- Watermark ----------
+  const handleApplyWatermark = async (
+    config: WatermarkConfig,
+    applyAllPages: boolean,
+    asLayer: boolean
+  ) => {
+    if (!doc || !activePage || actionBusy) return;
+    setActionBusy(true);
+    try {
+      if (asLayer) {
+        const snap = await makeSnapshot(activePage, 'Filigran katmanı eklendi');
+        commitUndoSnapshot(snap);
+        const makeWmLayer = (): CanvasLayer => ({
+          id: `layer-wm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'watermark',
+          label: `Filigran: ${config.text.slice(0, 18)}`,
+          visible: true,
+          x: 0,
+          y: 0,
+          width: activePage.width,
+          height: activePage.height,
+          rotation: 0,
+          opacity: 1,
+          watermark: { ...config }
+        });
+        setDoc((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            pages: prev.pages.map((p, idx) =>
+              applyAllPages || idx === prev.activePageIndex
+                ? { ...p, layers: [...(p.layers ?? []), makeWmLayer()] }
+                : p
+            ),
+            updatedAt: Date.now()
+          };
+        });
+        setIsDirty(true);
+      } else {
+        const snap = await makeSnapshot(activePage, 'Filigran eklendi');
+        commitUndoSnapshot(snap);
+        const nextPages = await Promise.all(
+          doc.pages.map(async (p, idx) => {
+            if (!applyAllPages && idx !== doc.activePageIndex) return p;
+            const nextUrl = await applyWatermarkToDataUrl(p.currentDataUrl, config);
+            return { ...p, currentDataUrl: nextUrl };
+          })
+        );
+        setDoc((prev) =>
+          prev ? { ...prev, pages: nextPages, updatedAt: Date.now() } : prev
+        );
+        setIsDirty(true);
+      }
+      setWatermarkModalOpen(false);
+      notify(
+        applyAllPages && doc.pages.length > 1
+          ? `Filigran ${doc.pages.length} sayfaya uygulandı.`
+          : 'Filigran uygulandı.'
+      );
+    } catch {
+      notify('Filigran uygulanamadı.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // ---------- Smart PII Scan & Multi-Page OCR ----------
+  const handleScanAllPagesOcr = async () => {
+    if (!doc || ocrLoading) return;
+    setOcrLoading(true);
+    try {
+      const updatedPages = [...doc.pages];
+      for (let i = 0; i < updatedPages.length; i++) {
+        if (updatedPages[i].regions.length > 0) continue;
+        setOcrStatusText(`Sayfa ${i + 1} / ${updatedPages.length} OCR taranıyor...`);
+        setOcrProgress((i + 0.5) / updatedPages.length);
+        const regions = await runLocalOcr(
+          updatedPages[i].currentDataUrl,
+          settings.ocrLanguage,
+          settings.ocrGranularity
+        );
+        updatedPages[i] = { ...updatedPages[i], regions };
+      }
+      setDoc((prev) =>
+        prev ? { ...prev, pages: updatedPages, updatedAt: Date.now() } : prev
+      );
+      notify('Tüm sayfaların OCR taraması tamamlandı.');
+    } catch {
+      notify('Toplu OCR taraması sırasında hata oluştu.', 'error');
+    } finally {
+      setOcrLoading(false);
+      setOcrProgress(0);
+    }
+  };
+
+  const handleRedactPiiMatches = async (
+    matches: PiiMatch[],
+    style: RedactStyle
+  ) => {
+    if (!doc || !activePage || matches.length === 0 || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, `Otomatik PII Sansür (${matches.length})`);
+      commitUndoSnapshot(snap);
+
+      const byPage = new Map<number, PiiMatch[]>();
+      for (const m of matches) {
+        const arr = byPage.get(m.pageIndex) ?? [];
+        arr.push(m);
+        byPage.set(m.pageIndex, arr);
+      }
+
+      const nextPages = await Promise.all(
+        doc.pages.map(async (p, idx) => {
+          const list = byPage.get(idx);
+          if (!list || list.length === 0) return p;
+          const img = await loadImage(p.currentDataUrl);
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return p;
+          ctx.drawImage(img, 0, 0);
+          for (const item of list) {
+            const pad = 4;
+            applyRedactionOnCanvas(
+              ctx,
+              {
+                x: Math.max(0, item.bbox.x - pad),
+                y: Math.max(0, item.bbox.y - pad),
+                width: item.bbox.width + pad * 2,
+                height: item.bbox.height + pad * 2
+              },
+              style
+            );
+          }
+          const redactedRegionIds = new Set(list.map((m) => m.regionId));
+          return {
+            ...p,
+            currentDataUrl: canvas.toDataURL('image/png'),
+            regions: p.regions.map((r) =>
+              redactedRegionIds.has(r.id) ? { ...r, deleted: true } : r
+            )
+          };
+        })
+      );
+
+      setDoc((prev) =>
+        prev ? { ...prev, pages: nextPages, updatedAt: Date.now() } : prev
+      );
+      setIsDirty(true);
+      setPiiModalOpen(false);
+      notify(`${matches.length} hassas veri geri döndürülemez şekilde sansürlendi.`);
+    } catch {
+      notify('Hassas veri sansürlenemedi.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // ---------- PDF Split ----------
+  const handleExportSplitPdf = async (indices: number[]) => {
+    if (!doc || indices.length === 0 || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const selected = indices
+        .map((i) => doc.pages[i])
+        .filter((p): p is DocumentPage => Boolean(p));
+      if (selected.length === 0) return;
+      const blob = await exportPagesToPdfBlob(selected, {
+        quality: 'compact',
+        searchable: true
+      });
+      const base = doc.name.replace(/\.[^.]+$/, '') || 'belge';
+      triggerBrowserDownload(blob, `${base}-sayfalar-${indices.map((i) => i + 1).join('-')}.pdf`);
+      notify(`${selected.length} sayfa ayrı PDF olarak indirildi.`);
+    } catch {
+      notify('PDF ayırma sırasında hata oluştu.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // ---------- QR & Form Profiles Layer Insert ----------
+  const handleInsertQrLayer = async (
+    item: { dataUrl: string; width: number; height: number },
+    label: string
+  ) => {
+    if (!activePage) return;
+    const snap = await makeSnapshot(activePage, 'QR kod eklendi');
+    commitUndoSnapshot(snap);
+    const size = Math.round(Math.min(activePage.width, activePage.height) * 0.22);
+    const layer: CanvasLayer = {
+      id: `layer-qr-${Date.now()}`,
+      kind: 'image',
+      label,
+      visible: true,
+      x: Math.round(activePage.width - size - 32),
+      y: Math.round(activePage.height - size - 32),
+      width: size,
+      height: size,
+      rotation: 0,
+      opacity: 1,
+      naturalBlend: false,
+      dataUrl: item.dataUrl
+    };
+    updateActivePage((p) => ({ ...p, layers: [...(p.layers ?? []), layer] }));
+    setSelectedLayerId(layer.id);
+    setToolMode('select');
+    notify('QR kod düzenlenebilir katman olarak eklendi — sürükleyip taşıyabilirsiniz.');
+  };
+
+  const handleInsertFormTextLayer = async (text: string, label: string) => {
+    if (!activePage) return;
+    const snap = await makeSnapshot(activePage, `Form alanı: ${label}`);
+    commitUndoSnapshot(snap);
+    const fontSize = Math.max(18, Math.round(Math.min(activePage.width, activePage.height) * 0.024));
+    const estW = Math.min(
+      Math.round(activePage.width * 0.72),
+      Math.max(160, Math.round(text.length * fontSize * 0.62 + 24))
+    );
+    const estH = Math.round(fontSize * 1.6);
+    const layer: CanvasLayer = {
+      id: `layer-text-${Date.now()}`,
+      kind: 'text',
+      label: `${label}: ${text.slice(0, 16)}`,
+      visible: true,
+      x: Math.round((activePage.width - estW) / 2),
+      y: Math.round((activePage.height - estH) / 2),
+      width: estW,
+      height: estH,
+      rotation: 0,
+      opacity: 1,
+      text,
+      fontSize,
+      fontWeight: '400',
+      color: '#111827',
+      bgColor: 'transparent'
+    };
+    updateActivePage((p) => ({ ...p, layers: [...(p.layers ?? []), layer] }));
+    setSelectedLayerId(layer.id);
+    setToolMode('select');
+    notify(`"${label}" sürüklenebilir metin katmanı olarak eklendi.`);
+  };
+
+  // ---------- Fit to A4 & Local On-Device Engine ----------
+  const handleFitToA4 = async () => {
+    if (!activePage || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, "A4'e sığdırıldı");
+      const res = await fitImageToA4DataUrl(activePage.currentDataUrl);
+      commitUndoSnapshot(snap);
+      updateActivePage((p) => ({
+        ...p,
+        currentDataUrl: res.dataUrl,
+        originalDataUrl: res.dataUrl,
+        width: res.width,
+        height: res.height,
+        regions: []
+      }));
+      setToolMode('select');
+      notify('Belge standart A4 sayfasına ortalanıp sığdırıldı.');
+    } catch {
+      notify('A4 sığdırma başarısız oldu.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRunSuperResolve = async (strength: number) => {
+    if (!activePage || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, '2x Süper-Çözünürlük');
+      const res = await superResolveDocumentDataUrl(activePage.currentDataUrl, strength);
+      commitUndoSnapshot(snap);
+      updateActivePage((p) => ({
+        ...p,
+        currentDataUrl: res.dataUrl,
+        width: res.width,
+        height: res.height
+      }));
+      notify(`Belge yerel 2× motorla netleştirildi (${res.width}×${res.height}px).`);
+    } catch {
+      notify('Netleştirme sırasında hata oluştu.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRunDenoise = async () => {
+    if (!activePage || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, 'Gürültü Temizlendi');
+      const res = await denoiseDocumentDataUrl(activePage.currentDataUrl);
+      commitUndoSnapshot(snap);
+      updateActivePage((p) => ({ ...p, currentDataUrl: res.dataUrl }));
+      notify('Kumlanma ve JPEG gürültüsü yerelde temizlendi.');
+    } catch {
+      notify('Gürültü temizleme başarısız oldu.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRunAdaptiveShadow = async () => {
+    if (!activePage || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const snap = await makeSnapshot(activePage, 'Adaptif Gölge Temizlendi');
+      const res = await adaptiveShadowCleanDataUrl(activePage.currentDataUrl);
+      commitUndoSnapshot(snap);
+      updateActivePage((p) => ({ ...p, currentDataUrl: res.dataUrl }));
+      notify('Sarı ışık ve telefon gölgeleri adaptif motorla temizlendi.');
+    } catch {
+      notify('Adaptif gölge temizleme başarısız oldu.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleOpenBatchInEditor = (pages: DocumentPage[], name: string) => {
+    if (pages.length === 0) return;
+    setDoc({
+      id: `batch-${Date.now()}`,
+      name,
+      sourceType: 'pdf',
+      mimeType: 'application/pdf',
+      pages,
+      activePageIndex: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    });
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedRegionId(null);
+    setSelectedLayerId(null);
+    setToolMode('select');
+    setIsDirty(true);
+    notify(`${pages.length} sayfa toplu işlenip editörde açıldı.`);
   };
 
   // ---------- Search / replace (single page or all PDF pages) ----------
@@ -2692,13 +3300,41 @@ export default function App() {
             </>
           )}
 
+          {/* One-click TR / EN UI language toggle */}
+          <button
+            type="button"
+            onClick={() =>
+              setSettings((prev) => ({
+                ...prev,
+                uiLanguage: prev.uiLanguage === 'tr' ? 'en' : 'tr'
+              }))
+            }
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] border border-transparent hover:border-[var(--border-subtle)] text-xs font-semibold transition"
+            aria-label="Dil Değiştir / Switch Language"
+            title={lang === 'tr' ? 'Switch to English' : 'Türkçeye geç'}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>{lang.toUpperCase()}</span>
+          </button>
+
+          {/* Keyboard Shortcuts Guide (?) */}
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            className="hidden md:inline-flex p-2 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition"
+            aria-label={t('shortcuts')}
+            title={t('shortcuts')}
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
+
           {/* One-click Light / Dark theme toggle */}
           <button
             type="button"
             onClick={toggleTheme}
             className={`${doc ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] border border-transparent hover:border-[var(--border-subtle)] text-xs font-medium transition`}
-            aria-label={settings.theme === 'dark' ? 'Açık moda geç' : 'Koyu moda geç'}
-            title={settings.theme === 'dark' ? 'Açık Mod' : 'Koyu Mod'}
+            aria-label={settings.theme === 'dark' ? t('lightMode') : t('darkMode')}
+            title={settings.theme === 'dark' ? t('lightMode') : t('darkMode')}
           >
             {settings.theme === 'dark' ? (
               <Sun className="w-4 h-4" />
@@ -2707,7 +3343,7 @@ export default function App() {
             )}
             {!doc && (
               <span className="hidden sm:inline">
-                {settings.theme === 'dark' ? 'Açık Mod' : 'Koyu Mod'}
+                {settings.theme === 'dark' ? t('lightMode') : t('darkMode')}
               </span>
             )}
           </button>
@@ -2831,10 +3467,10 @@ export default function App() {
             )}
             <div className="space-y-2.5">
               <h2 className="text-2xl sm:text-[2rem] font-semibold tracking-[-0.025em] text-[var(--ink-primary)] leading-[1.15]">
-                Belgedeki metni doğrudan düzenle.
+                {t('appTagline')}
               </h2>
               <p className="text-sm sm:text-[15px] text-[var(--ink-secondary)] leading-relaxed max-w-[56ch]">
-                Desenli fotoğraf veya PDF yükle; Türkçe ve İngilizce yazıları seçip arka plan desenini bozmadan değiştir ya da sil.
+                {t('appSubtitle')}
               </p>
             </div>
 
@@ -2846,14 +3482,14 @@ export default function App() {
                   : 'border-[var(--border-subtle)] bg-[var(--surface-panel)]'
               }`}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] font-semibold text-sm hover:bg-[var(--btn-primary-hover)] active:scale-[0.99] transition shadow-sm"
                 >
                   <ImagePlus className="w-4 h-4" />
-                  Fotoğraf veya PDF Seç
+                  {t('selectFileOrPdf')}
                 </button>
 
                 <button
@@ -2862,7 +3498,7 @@ export default function App() {
                   className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] font-medium text-sm transition"
                 >
                   <Camera className="w-4 h-4 text-[var(--ink-secondary)]" />
-                  Kamerayla Çek
+                  {t('captureCamera')}
                 </button>
 
                 <button
@@ -2871,14 +3507,23 @@ export default function App() {
                   className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-transparent hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] font-medium text-sm transition"
                 >
                   <FileText className="w-4 h-4 text-[var(--ink-muted)]" />
-                  PDF Aç
+                  {t('openPdf')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBatchModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-transparent hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] font-medium text-sm transition"
+                >
+                  <Layers className="w-4 h-4 text-[var(--ink-muted)]" />
+                  {t('batchProcess')}
                 </button>
               </div>
 
               <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" />
-                  Dosyayı sürükleyip bırakabilirsin · JPEG, PNG, WebP, PDF
+                  {t('dropHint')}
                 </span>
 
                 <div className="flex items-center gap-3 flex-wrap">
@@ -2886,10 +3531,10 @@ export default function App() {
                     type="button"
                     onClick={handlePasteFromClipboardButton}
                     className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition font-medium"
-                    title="Panodaki ekran görüntüsünü veya fotoğrafı yapıştır (Ctrl+V)"
+                    title="Ctrl+V"
                   >
                     <ClipboardPaste className="w-3.5 h-3.5" />
-                    Panodan yapıştır
+                    {t('pasteClipboard')}
                   </button>
 
                   <button
@@ -2897,7 +3542,7 @@ export default function App() {
                     onClick={handleOpenSample}
                     className="text-[var(--ink-primary)] hover:opacity-80 underline underline-offset-4 decoration-[var(--border-strong)] transition font-medium"
                   >
-                    Örnek belgeyle dene
+                    {t('trySample')}
                   </button>
 
                   {installPrompt && (
@@ -2906,7 +3551,7 @@ export default function App() {
                       onClick={handleInstallPwa}
                       className="text-blue-500 hover:text-blue-400 font-medium transition"
                     >
-                      Cihaza kur
+                      {t('installApp')}
                     </button>
                   )}
                 </div>
@@ -3110,23 +3755,27 @@ export default function App() {
               onApplyAnnotation={handleApplyAnnotation}
               onApplyRedaction={handleApplyRedaction}
               onApplyCrop={handleApplyCrop}
+              onFitToA4={handleFitToA4}
               onApplyPerspective={handleApplyPerspective}
               onRotate90={handleRotate90}
               onCancelTool={cancelTool}
+              selectedLayerId={selectedLayerId}
+              onSelectLayer={setSelectedLayerId}
+              onUpdateLayer={handleUpdateLayer}
             />
 
             {/* BOTTOM EDITOR DOCK */}
-            <nav className="safe-pb shrink-0 z-20 bg-[var(--surface-chrome)] border-t border-[var(--border-subtle)] px-2 py-2 flex items-center sm:justify-center gap-0.5 sm:gap-1 overflow-x-auto">
+            <nav className="safe-pb shrink-0 z-20 bg-[var(--surface-chrome)] border-t border-[var(--border-subtle)] px-2 py-2 flex items-center gap-0.5 sm:gap-1 overflow-x-auto">
               <div className="flex items-center shrink-0">
                 <button
                   type="button"
                   disabled={ocrLoading || actionBusy}
                   onClick={() => handleAutoFixDocument()}
                   className="flex flex-col sm:flex-row items-center gap-1 sm:gap-1.5 pl-3 pr-1.5 py-1.5 rounded-l-lg text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] text-[11px] sm:text-xs font-medium transition disabled:opacity-45"
-                  title="Belgeyi otomatik kırp, gölgeleri temizle ve netleştir"
+                  title={t('autoFix')}
                 >
                   <Wand2 className="w-4 h-4" />
-                  <span>Otomatik Düzelt</span>
+                  <span>{t('autoFix')}</span>
                 </button>
                 <button
                   type="button"
@@ -3134,7 +3783,7 @@ export default function App() {
                   onClick={() => setAutoMenuOpen((v) => !v)}
                   className="px-1.5 py-2 rounded-r-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition disabled:opacity-45"
                   aria-label="Otomatik düzeltme modu"
-                  title="Mod seç: Renkli / Siyah-Beyaz / Gölge Sil"
+                  title="Mod seç: Renkli / Siyah-Beyaz / Gölge Sil / Adaptif"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
@@ -3147,7 +3796,7 @@ export default function App() {
                 className={dockBtn(false)}
               >
                 <ScanText className="w-4 h-4" />
-                <span>Metin Tara</span>
+                <span>{t('scanText')}</span>
               </button>
 
               <button
@@ -3156,7 +3805,7 @@ export default function App() {
                 className={dockBtn(toolMode === 'manual')}
               >
                 <SquareDashedMousePointer className="w-4 h-4" />
-                <span>Elle Seç</span>
+                <span>{t('manualSelect')}</span>
               </button>
 
               <button
@@ -3165,7 +3814,7 @@ export default function App() {
                 className={dockBtn(toolMode === 'add-text')}
               >
                 <Type className="w-4 h-4" />
-                <span>Metin Ekle</span>
+                <span>{t('addText')}</span>
               </button>
 
               <button
@@ -3174,27 +3823,25 @@ export default function App() {
                 className={dockBtn(toolMode === 'brush')}
               >
                 <Eraser className="w-4 h-4" />
-                <span>Fırça Silgi</span>
+                <span>{t('brushEraser')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => toggleTool('clone')}
                 className={dockBtn(toolMode === 'clone')}
-                title="Temiz doku klonla / leke veya desen onar"
               >
                 <CopyPlus className="w-4 h-4" />
-                <span>Klonla</span>
+                <span>{t('clone')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => toggleTool('annotate')}
                 className={dockBtn(toolMode === 'annotate')}
-                title="Fosforlu kalem, ok, kutu, onay işareti ekle"
               >
                 <Highlighter className="w-4 h-4" />
-                <span>İşaretle</span>
+                <span>{t('annotate')}</span>
               </button>
 
               <button
@@ -3203,20 +3850,59 @@ export default function App() {
                 className={dockBtn(toolMode === 'redact')}
               >
                 <ShieldAlert className="w-4 h-4" />
-                <span>Gizle</span>
+                <span>{t('redact')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPiiModalOpen(true)}
+                className={dockBtn(piiModalOpen)}
+                title={t('piiScan')}
+              >
+                <ScanSearch className="w-4 h-4 text-rose-500" />
+                <span>{t('piiScan')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWatermarkModalOpen(true)}
+                className={dockBtn(watermarkModalOpen)}
+                title={`${t('watermark')} (W)`}
+              >
+                <Droplets className="w-4 h-4 text-blue-500" />
+                <span>{t('watermark')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   setShowFiltersPanel(false);
+                  setShowLayersPanel(false);
                   if (editingRegionId) closeEditing();
                   setSignatureModalOpen(true);
                 }}
                 className={dockBtn(toolMode === 'stamp')}
               >
                 <Stamp className="w-4 h-4" />
-                <span>İmza / Kaşe</span>
+                <span>{t('stamp')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormProfilesOpen(true)}
+                className={dockBtn(formProfilesOpen)}
+              >
+                <UserCheck className="w-4 h-4 text-emerald-500" />
+                <span>{t('formProfiles')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className={dockBtn(qrModalOpen)}
+              >
+                <QrCode className="w-4 h-4" />
+                <span>{t('qrTools')}</span>
               </button>
 
               <button
@@ -3225,7 +3911,7 @@ export default function App() {
                 className={dockBtn(toolMode === 'crop' || toolMode === 'perspective')}
               >
                 <Crop className="w-4 h-4" />
-                <span>Kırp</span>
+                <span>{t('crop')}</span>
               </button>
 
               <button
@@ -3233,16 +3919,44 @@ export default function App() {
                 onClick={() => {
                   if (editingRegionId) closeEditing();
                   setSelectedRegionId(null);
+                  setShowLayersPanel(false);
                   setToolMode('select');
                   setShowFiltersPanel((v) => !v);
                 }}
                 className={dockBtn(showFiltersPanel)}
               >
                 <SlidersHorizontal className="w-4 h-4" />
-                <span>Filtre / Efekt</span>
+                <span>{t('filters')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLocalEnhanceOpen(true)}
+                className={dockBtn(localEnhanceOpen)}
+              >
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <span>{t('localEngine')}</span>
               </button>
 
               <div className="w-px h-4 bg-[var(--border-subtle)] mx-0.5 hidden sm:block shrink-0" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFiltersPanel(false);
+                  if (editingRegionId) closeEditing();
+                  setShowLayersPanel((v) => !v);
+                }}
+                className={dockBtn(showLayersPanel)}
+              >
+                <Layers className="w-4 h-4" />
+                <span>
+                  {t('layers')}
+                  {(activePage.layers?.length ?? 0) > 0
+                    ? ` (${activePage.layers!.length})`
+                    : ''}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -3250,7 +3964,7 @@ export default function App() {
                 className={dockBtn(false)}
               >
                 <Search className="w-4 h-4" />
-                <span>Bul / Kopyala</span>
+                <span>{t('searchCopy')}</span>
               </button>
 
               <button
@@ -3259,7 +3973,10 @@ export default function App() {
                 className={dockBtn(false)}
               >
                 <Layers className="w-4 h-4" />
-                <span>Sayfalar{doc.pages.length > 1 ? ` (${doc.pages.length})` : ''}</span>
+                <span>
+                  {t('pages')}
+                  {doc.pages.length > 1 ? ` (${doc.pages.length})` : ''}
+                </span>
               </button>
 
               <button
@@ -3268,7 +3985,7 @@ export default function App() {
                 className={dockBtn(!showBoxes)}
               >
                 {showBoxes ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                <span>{showBoxes ? 'Kutular Açık' : 'Kutular Gizli'}</span>
+                <span>{showBoxes ? t('boxesOn') : t('boxesOff')}</span>
               </button>
             </nav>
 
@@ -3279,23 +3996,28 @@ export default function App() {
                   className="fixed inset-0 z-30"
                   onClick={() => setAutoMenuOpen(false)}
                 />
-                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-64 p-1.5 rounded-xl bg-[var(--surface-panel)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] animate-sheet-in">
+                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-72 p-1.5 rounded-xl bg-[var(--surface-panel)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] animate-sheet-in">
                   {(
                     [
                       {
+                        id: 'adaptive',
+                        label: t('modeAdaptive'),
+                        desc: t('modeAdaptiveDesc')
+                      },
+                      {
                         id: 'color',
-                        label: 'Renkli Belge',
-                        desc: 'İmza, kaşe ve renkli zemini korur'
+                        label: t('modeColor'),
+                        desc: t('modeColorDesc')
                       },
                       {
                         id: 'bw',
-                        label: 'Siyah-Beyaz Belge',
-                        desc: 'Tarayıcı çıktısı gibi keskin'
+                        label: t('modeBw'),
+                        desc: t('modeBwDesc')
                       },
                       {
                         id: 'soft',
-                        label: 'Yumuşak Gölge Sil',
-                        desc: 'Kağıt dokusunu bozmadan gölgeyi siler'
+                        label: t('modeSoft'),
+                        desc: t('modeSoftDesc')
                       }
                     ] as Array<{ id: AutoScanMode; label: string; desc: string }>
                   ).map((m) => (
@@ -3367,6 +4089,22 @@ export default function App() {
               busy={actionBusy}
             />
           )}
+
+          {/* EDITABLE OBJECT LAYERS PANEL */}
+          {showLayersPanel && !editingRegion && !showFiltersPanel && (
+            <LayersPanel
+              layers={activePage.layers ?? []}
+              selectedLayerId={selectedLayerId}
+              uiLanguage={lang}
+              busy={actionBusy}
+              onSelectLayer={setSelectedLayerId}
+              onUpdateLayer={handleUpdateLayer}
+              onMoveLayer={handleMoveLayer}
+              onDeleteLayer={handleDeleteLayer}
+              onFlattenAll={handleFlattenLayers}
+              onClose={() => setShowLayersPanel(false)}
+            />
+          )}
         </div>
       )}
 
@@ -3386,6 +4124,7 @@ export default function App() {
         open={saveModalOpen}
         document={doc}
         storageFolderName={settings.storageFolderName}
+        uiLanguage={lang}
         busy={actionBusy}
         onClose={() => setSaveModalOpen(false)}
         onChooseFolder={handleChooseFolder}
@@ -3445,6 +4184,7 @@ export default function App() {
         open={pagesModalOpen}
         pages={doc?.pages ?? []}
         activePageIndex={doc?.activePageIndex ?? 0}
+        uiLanguage={lang}
         busy={actionBusy}
         onClose={() => setPagesModalOpen(false)}
         onSelectPage={handleSwitchPdfPage}
@@ -3457,16 +4197,94 @@ export default function App() {
         }}
         onCombineToA4={handleCombineToA4}
         onAutoFixAllPages={handleAutoFixAllPages}
+        onExportSplitPdf={handleExportSplitPdf}
       />
 
       <TextSearchModal
         open={searchModalOpen}
         pages={doc?.pages ?? []}
         activePageIndex={doc?.activePageIndex ?? 0}
-        busy={actionBusy}
+        docName={doc?.name ?? 'belge'}
+        uiLanguage={lang}
+        busy={actionBusy || ocrLoading}
         onClose={() => setSearchModalOpen(false)}
         onJumpToRegion={handleJumpToRegion}
         onReplaceAll={handleReplaceAll}
+        onScanAllPagesOcr={handleScanAllPagesOcr}
+      />
+
+      <WatermarkModal
+        open={watermarkModalOpen}
+        pageCount={doc?.pages.length ?? 1}
+        uiLanguage={lang}
+        busy={actionBusy}
+        onClose={() => setWatermarkModalOpen(false)}
+        onApply={handleApplyWatermark}
+      />
+
+      <PiiRedactModal
+        open={piiModalOpen}
+        pages={doc?.pages ?? []}
+        uiLanguage={lang}
+        redactStyle={redactStyle}
+        busy={actionBusy || ocrLoading}
+        onClose={() => setPiiModalOpen(false)}
+        onChangeRedactStyle={setRedactStyle}
+        onScanAllPagesOcr={handleScanAllPagesOcr}
+        onRedactSelected={handleRedactPiiMatches}
+      />
+
+      <PdfPasswordModal
+        open={Boolean(pdfPasswordPrompt)}
+        fileName={pdfPasswordPrompt?.file.name ?? ''}
+        incorrect={Boolean(pdfPasswordPrompt?.incorrect)}
+        uiLanguage={lang}
+        busy={ocrLoading}
+        onSubmit={(pwd) => {
+          if (pdfPasswordPrompt) {
+            handleFileSelected(pdfPasswordPrompt.file, pwd);
+          }
+        }}
+        onClose={() => setPdfPasswordPrompt(null)}
+      />
+
+      <BatchModal
+        open={batchModalOpen}
+        uiLanguage={lang}
+        onClose={() => setBatchModalOpen(false)}
+        onOpenProcessedInEditor={handleOpenBatchInEditor}
+      />
+
+      <QrModal
+        open={qrModalOpen}
+        pageDataUrl={activePage?.currentDataUrl ?? null}
+        uiLanguage={lang}
+        onClose={() => setQrModalOpen(false)}
+        onRedactCodeBox={handleApplyRedaction}
+        onInsertQrLayer={handleInsertQrLayer}
+      />
+
+      <FormProfilesModal
+        open={formProfilesOpen}
+        uiLanguage={lang}
+        onClose={() => setFormProfilesOpen(false)}
+        onInsertTextLayer={handleInsertFormTextLayer}
+      />
+
+      <LocalEnhanceModal
+        open={localEnhanceOpen}
+        uiLanguage={lang}
+        busy={actionBusy}
+        onClose={() => setLocalEnhanceOpen(false)}
+        onRunSuperResolve={handleRunSuperResolve}
+        onRunDenoise={handleRunDenoise}
+        onRunAdaptiveShadow={handleRunAdaptiveShadow}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        uiLanguage={lang}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       {/* TOAST NOTIFICATION */}

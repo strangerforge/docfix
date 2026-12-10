@@ -46,6 +46,18 @@ export default defineConfig({
             ]
           }
         },
+        file_handlers: [
+          {
+            action: '/',
+            accept: {
+              'image/png': ['.png'],
+              'image/jpeg': ['.jpg', '.jpeg'],
+              'image/webp': ['.webp'],
+              'image/bmp': ['.bmp'],
+              'application/pdf': ['.pdf']
+            }
+          }
+        ],
         icons: [
           {
             src: 'icons/icon-192.png',

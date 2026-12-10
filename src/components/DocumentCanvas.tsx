@@ -16,6 +16,7 @@ import {
 import {
   AnnotationTool,
   BoundingBox,
+  CanvasLayer,
   DocumentPage,
   ImageAdjustments,
   Point2D,
@@ -30,6 +31,7 @@ import {
   buildCssFilterString,
   loadImage
 } from '../engine/filters';
+import { drawLayerOnCanvas } from '../engine/layers';
 import { inpaintRegionOnCanvas, InpaintStrength } from '../engine/inpaint';
 import { RegionAnalysis } from '../engine/styleDetector';
 import {
@@ -106,9 +108,13 @@ interface DocumentCanvasProps {
   ) => void;
   onApplyRedaction: (bbox: BoundingBox) => void;
   onApplyCrop: (crop: BoundingBox) => void;
+  onFitToA4: () => void;
   onApplyPerspective: (quad: QuadCorners) => void;
   onRotate90: () => void;
   onCancelTool: () => void;
+  selectedLayerId: string | null;
+  onSelectLayer: (layerId: string | null) => void;
+  onUpdateLayer: (layerId: string, patch: Partial<CanvasLayer>) => void;
 }
 
 export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
@@ -149,9 +155,13 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
   onApplyAnnotation,
   onApplyRedaction,
   onApplyCrop,
+  onFitToA4,
   onApplyPerspective,
   onRotate90,
-  onCancelTool
+  onCancelTool,
+  selectedLayerId,
+  onSelectLayer,
+  onUpdateLayer
 }) => {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -241,6 +251,78 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
     startY: number;
     orig: StampPlacement;
   } | null>(null);
+
+  // Dragging editable canvas layer (image / text / QR / stamp)
+  const layersCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [layerDrag, setLayerDrag] = useState<{
+    id: string;
+    mode: 'move' | 'se';
+    startX: number;
+    startY: number;
+    orig: CanvasLayer;
+  } | null>(null);
+
+  // Space + Drag pan & Ctrl + Wheel zoom
+  const [spacePressed, setSpacePressed] = useState(false);
+  const panDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    origScrollLeft: number;
+    origScrollTop: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      setSpacePressed(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setSpacePressed(false);
+        panDragRef.current = null;
+      }
+    };
+    const onBlur = () => {
+      setSpacePressed(false);
+      panDragRef.current = null;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // Render non-interactive vector/watermark editable layers onto live overlay canvas
+  useEffect(() => {
+    const canvas = layersCanvasRef.current;
+    if (!canvas) return;
+    canvas.width = page.width;
+    canvas.height = page.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const vectorLayers = (page.layers ?? []).filter(
+      (l) => l.visible && (l.kind === 'watermark' || l.kind === 'annotation')
+    );
+    let cancelled = false;
+    (async () => {
+      for (const l of vectorLayers) {
+        if (cancelled) return;
+        await drawLayerOnCanvas(ctx, page.width, page.height, l);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [page.width, page.height, page.layers]);
 
   // Crop & 4-corner perspective state
   const [cropBox, setCropBox] = useState<BoundingBox>({
@@ -812,6 +894,32 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
       return;
     }
 
+    if (layerDrag) {
+      const pt = clientToImageCoords(e.clientX, e.clientY);
+      const dx = pt.x - layerDrag.startX;
+      const dy = pt.y - layerDrag.startY;
+      const o = layerDrag.orig;
+      if (layerDrag.mode === 'move') {
+        onUpdateLayer(layerDrag.id, {
+          x: Math.max(-o.width * 0.4, Math.min(page.width - o.width * 0.6, Math.round(o.x + dx))),
+          y: Math.max(-o.height * 0.4, Math.min(page.height - o.height * 0.6, Math.round(o.y + dy)))
+        });
+      } else {
+        const aspect = o.width / Math.max(1, o.height);
+        const nextW = Math.max(40, Math.min(page.width * 0.92, Math.round(o.width + dx)));
+        const nextH =
+          o.kind === 'text'
+            ? Math.max(24, Math.round(o.height + dy))
+            : Math.max(24, Math.round(nextW / aspect));
+        const patch: Partial<CanvasLayer> = { width: nextW, height: nextH };
+        if (o.kind === 'text' && o.fontSize) {
+          patch.fontSize = Math.max(10, Math.round((nextH / Math.max(1, o.height)) * o.fontSize));
+        }
+        onUpdateLayer(layerDrag.id, patch);
+      }
+      return;
+    }
+
     if (isBoxDrawMode && drawStart) {
       const pt = clientToImageCoords(e.clientX, e.clientY);
       setDrawCurrent({ x: pt.x, y: pt.y });
@@ -938,6 +1046,10 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
     }
     if (stampDrag) {
       setStampDrag(null);
+      return;
+    }
+    if (layerDrag) {
+      setLayerDrag(null);
       return;
     }
     if (perspCornerIdx !== null) {
@@ -1290,7 +1402,9 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
               style={{ backgroundColor: hex }}
               aria-label={`Renk ${hex}`}
               className={`w-4 h-4 rounded-full border transition ${
-                annotColor === hex ? 'ring-2 ring-blue-500 border-white scale-110' : 'border-white/40'
+                annotColor === hex
+                  ? 'ring-2 ring-blue-500 border-white scale-110'
+                  : 'border-[var(--border-strong)]'
               }`}
             />
           ))}
@@ -1452,34 +1566,46 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
           </div>
 
           {toolMode === 'crop' ? (
-            (
-              [
-                { label: 'Serbest', ratio: null },
-                { label: 'A4', ratio: 210 / 297 },
-                { label: '4:3', ratio: 4 / 3 },
-                { label: '1:1', ratio: 1 }
-              ] as const
-            ).map((p) => {
-              const isLocked =
-                (p.ratio === null && lockedAspectRatio === null) ||
-                (p.ratio !== null &&
-                  lockedAspectRatio !== null &&
-                  Math.abs(p.ratio - lockedAspectRatio) < 0.001);
-              return (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => applyAspectPreset(p.ratio)}
-                  className={`px-2 py-1 rounded-md text-xs transition ${
-                    isLocked
-                      ? 'bg-[var(--surface-hover-strong)] font-semibold text-[var(--ink-primary)]'
-                      : 'hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)]'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })
+            <>
+              {(
+                [
+                  { label: 'Serbest', ratio: null },
+                  { label: 'A4', ratio: 210 / 297 },
+                  { label: 'A5', ratio: 148 / 210 },
+                  { label: 'Kimlik', ratio: 85.6 / 53.98 },
+                  { label: '1:1', ratio: 1 },
+                  { label: 'Fiş', ratio: 1 / 2.2 }
+                ] as const
+              ).map((p) => {
+                const isLocked =
+                  (p.ratio === null && lockedAspectRatio === null) ||
+                  (p.ratio !== null &&
+                    lockedAspectRatio !== null &&
+                    Math.abs(p.ratio - lockedAspectRatio) < 0.001);
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => applyAspectPreset(p.ratio)}
+                    className={`px-2 py-1 rounded-md text-xs transition ${
+                      isLocked
+                        ? 'bg-[var(--surface-hover-strong)] font-semibold text-[var(--ink-primary)]'
+                        : 'hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={onFitToA4}
+                className="px-2 py-1 rounded-md bg-blue-500/15 hover:bg-blue-500/25 text-blue-500 text-xs font-semibold transition"
+                title="Sayfayı beyaz A4 üzerine ortala ve sığdır"
+              >
+                A4&apos;e Sığdır
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -1553,7 +1679,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
       {/* Precision 3x Loupe Magnifier (switches side automatically if finger is in top-left!) */}
       {loupePoint && (
         <div
-          className={`pointer-events-none absolute top-14 z-40 rounded-full overflow-hidden border-2 border-blue-500 shadow-[0_10px_28px_rgba(0,0,0,0.65)] bg-[#0b0b0e] ${
+          className={`pointer-events-none absolute top-14 z-40 rounded-full overflow-hidden border-2 border-blue-500 shadow-[var(--shadow-popover)] bg-[var(--surface-panel)] ${
             loupePoint.relX < 0.42 && loupePoint.relY < 0.42 ? 'right-4' : 'left-4'
           }`}
           style={{ width: 116, height: 116 }}
@@ -1568,7 +1694,39 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="flex-1 overflow-auto flex p-2.5 sm:p-5"
+        onWheel={(e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            const step = e.deltaY < 0 ? 0.15 : -0.15;
+            setZoom((z) => Math.max(0.5, Math.min(3.5, Number((z + step).toFixed(2)))));
+          }
+        }}
+        onPointerDown={(e) => {
+          if (spacePressed && containerRef.current) {
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            panDragRef.current = {
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              origScrollLeft: containerRef.current.scrollLeft,
+              origScrollTop: containerRef.current.scrollTop
+            };
+          }
+        }}
+        onPointerMove={(e) => {
+          if (panDragRef.current && containerRef.current) {
+            containerRef.current.scrollLeft =
+              panDragRef.current.origScrollLeft - (e.clientX - panDragRef.current.startClientX);
+            containerRef.current.scrollTop =
+              panDragRef.current.origScrollTop - (e.clientY - panDragRef.current.startClientY);
+          }
+        }}
+        onPointerUp={() => {
+          panDragRef.current = null;
+        }}
+        className={`flex-1 overflow-auto flex p-2.5 sm:p-5 ${
+          spacePressed ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         <div
@@ -1602,6 +1760,97 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
             }}
             className="w-full h-full object-contain rounded-md block pointer-events-none transition-transform duration-75"
           />
+
+          {/* Non-destructive Watermark & Annotation Layers Overlay */}
+          {(page.layers?.length ?? 0) > 0 && (
+            <canvas
+              ref={layersCanvasRef}
+              className="absolute inset-0 w-full h-full rounded-md pointer-events-none z-10"
+            />
+          )}
+
+          {/* Interactive Movable Image / QR / Stamp / Text Form Layers */}
+          {(page.layers ?? [])
+            .filter((l) => l.visible && (l.kind === 'image' || l.kind === 'text'))
+            .map((layer) => {
+              const isSelected = layer.id === selectedLayerId;
+              return (
+                <div
+                  key={layer.id}
+                  onPointerDown={(e) => {
+                    if (spacePressed || toolMode !== 'select') return;
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    onSelectLayer(layer.id);
+                    const pt = clientToImageCoords(e.clientX, e.clientY);
+                    setLayerDrag({
+                      id: layer.id,
+                      mode: 'move',
+                      startX: pt.x,
+                      startY: pt.y,
+                      orig: layer
+                    });
+                  }}
+                  style={{
+                    left: `${(layer.x / page.width) * 100}%`,
+                    top: `${(layer.y / page.height) * 100}%`,
+                    width: `${(layer.width / page.width) * 100}%`,
+                    height: `${(layer.height / page.height) * 100}%`,
+                    transform: `rotate(${layer.rotation}deg)`,
+                    opacity: layer.opacity,
+                    mixBlendMode: layer.naturalBlend ? 'multiply' : 'normal'
+                  }}
+                  title={layer.label}
+                  className={`absolute z-25 rounded-[2px] ${
+                    toolMode === 'select' ? 'cursor-move' : 'pointer-events-none'
+                  } ${
+                    isSelected
+                      ? 'border-[1.5px] border-dashed border-blue-500 ring-2 ring-blue-500/20'
+                      : 'border border-transparent hover:border-blue-400/70'
+                  }`}
+                >
+                  {layer.kind === 'image' && layer.dataUrl ? (
+                    <img
+                      src={layer.dataUrl}
+                      alt={layer.label}
+                      draggable={false}
+                      className="w-full h-full object-contain pointer-events-none"
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        color: layer.color || '#111827',
+                        backgroundColor: layer.bgColor || 'transparent',
+                        fontSize: `${Math.max(10, Math.round((layer.fontSize || 24) * (stageW / Math.max(1, page.width))))}px`,
+                        fontWeight: layer.fontWeight || '500'
+                      }}
+                      className="w-full h-full flex items-center px-1 whitespace-pre-wrap leading-tight pointer-events-none select-none overflow-hidden"
+                    >
+                      {layer.text}
+                    </div>
+                  )}
+
+                  {isSelected && toolMode === 'select' && (
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const pt = clientToImageCoords(e.clientX, e.clientY);
+                        setLayerDrag({
+                          id: layer.id,
+                          mode: 'se',
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: layer
+                        });
+                      }}
+                      title="Boyutlandır"
+                      className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full bg-blue-500 border-2 border-white shadow cursor-nwse-resize"
+                    />
+                  )}
+                </div>
+              );
+            })}
 
           {/* Fine deskew alignment grid when adjusting manual angle */}
           {previewFilterActive && Math.abs(previewAngleDeg) >= 0.1 && (

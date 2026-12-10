@@ -3,17 +3,29 @@ import {
   Check,
   Copy,
   Download,
+  FileCode2,
   Replace,
+  ScanText,
   Search,
+  Table2,
   X
 } from 'lucide-react';
-import { DocumentPage, TextRegion } from '../types';
+import { DocumentPage, TextRegion, UiLanguage } from '../types';
 import { triggerBrowserDownload } from '../storage/archiveDb';
+import {
+  buildOrderedPageText,
+  extractTableFromPage,
+  pagesToMarkdown,
+  tableToCsv,
+  tableToTsv
+} from '../engine/tableExtractor';
 
 interface TextSearchModalProps {
   open: boolean;
   pages: DocumentPage[];
   activePageIndex: number;
+  docName: string;
+  uiLanguage: UiLanguage;
   busy: boolean;
   onClose: () => void;
   onJumpToRegion: (pageIndex: number, region: TextRegion) => void;
@@ -22,57 +34,28 @@ interface TextSearchModalProps {
     replacementText: string,
     scope: 'page' | 'all'
   ) => Promise<void>;
-}
-
-function buildOrderedPageText(page: DocumentPage): string {
-  const active = page.regions
-    .filter((r) => !r.deleted && r.text.trim().length > 0)
-    .slice()
-    .sort((a, b) => {
-      const rowTol = Math.max(10, Math.min(a.bbox.height, b.bbox.height) * 0.6);
-      if (Math.abs(a.bbox.y - b.bbox.y) <= rowTol) {
-        return a.bbox.x - b.bbox.x;
-      }
-      return a.bbox.y - b.bbox.y;
-    });
-
-  const lines: string[] = [];
-  let curLine: TextRegion[] = [];
-
-  for (const r of active) {
-    if (curLine.length === 0) {
-      curLine.push(r);
-      continue;
-    }
-    const prev = curLine[curLine.length - 1];
-    const tol = Math.max(10, Math.min(prev.bbox.height, r.bbox.height) * 0.6);
-    if (Math.abs(r.bbox.y - prev.bbox.y) <= tol) {
-      curLine.push(r);
-    } else {
-      lines.push(curLine.map((x) => x.text).join('   '));
-      curLine = [r];
-    }
-  }
-  if (curLine.length > 0) {
-    lines.push(curLine.map((x) => x.text).join('   '));
-  }
-  return lines.join('\n');
+  onScanAllPagesOcr: () => Promise<void>;
 }
 
 export const TextSearchModal: React.FC<TextSearchModalProps> = ({
   open,
   pages,
   activePageIndex,
+  docName,
+  uiLanguage,
   busy,
   onClose,
   onJumpToRegion,
-  onReplaceAll
+  onReplaceAll,
+  onScanAllPagesOcr
 }) => {
-  const [tab, setTab] = useState<'search' | 'copy'>('search');
+  const isEn = uiLanguage === 'en';
+  const [tab, setTab] = useState<'search' | 'copy' | 'table'>('search');
   const [query, setQuery] = useState('');
   const [replaceWith, setReplaceWith] = useState('');
   const [scope, setScope] = useState<'page' | 'all'>('page');
   const [copied, setCopied] = useState(false);
+  const [copiedTsv, setCopiedTsv] = useState(false);
   const copyAreaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activePage = pages[activePageIndex];
@@ -103,30 +86,35 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
       return buildOrderedPageText(activePage);
     }
     return pages
-      .map((p, i) => `--- Sayfa ${i + 1} ---\n${buildOrderedPageText(p)}`)
+      .map(
+        (p, i) =>
+          `--- ${isEn ? 'Page' : 'Sayfa'} ${i + 1} ---\n${buildOrderedPageText(p)}`
+      )
       .join('\n\n');
-  }, [activePage, pages, scope]);
+  }, [activePage, pages, scope, isEn]);
+
+  const extractedTable = useMemo(
+    () => (activePage ? extractTableFromPage(activePage) : { rows: [], columnCount: 0 }),
+    [activePage]
+  );
 
   if (!open || !activePage) return null;
 
-  const handleCopyClipboard = async () => {
+  const unscannedCount = pages.filter((p) => p.regions.length === 0).length;
+
+  const copyString = async (val: string, onSuccess: () => void) => {
     try {
-      await navigator.clipboard.writeText(fullText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(val);
+      onSuccess();
       return;
     } catch {
-      // Fallback for restricted/non-HTTPS contexts
       if (copyAreaRef.current) {
         copyAreaRef.current.focus();
         copyAreaRef.current.select();
         try {
-          if (document.execCommand('copy')) {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-          }
+          if (document.execCommand('copy')) onSuccess();
         } catch {
-          // user can copy manually from selected textarea
+          // ignore
         }
       }
     }
@@ -134,38 +122,54 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
 
   const handleDownloadTxt = () => {
     const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
-    triggerBrowserDownload(blob, 'belge-metinleri.txt');
+    const base = docName.replace(/\.[^.]+$/, '') || 'belge';
+    triggerBrowserDownload(blob, `${base}-metin.txt`);
+  };
+
+  const handleDownloadMd = () => {
+    const targetPages = scope === 'all' ? pages : [activePage];
+    const md = pagesToMarkdown(targetPages, docName);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const base = docName.replace(/\.[^.]+$/, '') || 'belge';
+    triggerBrowserDownload(blob, `${base}.md`);
+  };
+
+  const handleDownloadCsv = () => {
+    const csv = tableToCsv(extractedTable);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const base = docName.replace(/\.[^.]+$/, '') || 'belge';
+    triggerBrowserDownload(blob, `${base}-tablo.csv`);
   };
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Metinler ve Hızlı Bul-Değiştir"
+      aria-label={isEn ? 'Text, OCR Export & Table' : 'Metinler, Bul-Değiştir ve Tablo'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4"
     >
-      <div className="w-full sm:max-w-lg bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-t-2xl sm:rounded-2xl max-h-[88vh] flex flex-col shadow-[var(--shadow-popover)] animate-sheet-in">
+      <div className="w-full sm:max-w-xl bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-t-2xl sm:rounded-2xl max-h-[88vh] flex flex-col shadow-[var(--shadow-popover)] animate-sheet-in">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2">
             <Search className="w-4 h-4 text-[var(--ink-secondary)]" />
             <h3 className="text-base font-semibold text-[var(--ink-primary)]">
-              Metinler ve Hızlı Bul-Değiştir
+              {isEn ? 'Find, OCR Export & Table' : 'Metinler, Dışa Aktar ve Tablo'}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition"
-            aria-label="Kapat"
+            aria-label={isEn ? 'Close' : 'Kapat'}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 p-2 mx-4 mt-3 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] text-xs">
+        <div className="grid grid-cols-3 gap-1 p-1.5 mx-4 mt-3 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] text-xs">
           <button
             type="button"
             onClick={() => setTab('search')}
@@ -175,7 +179,7 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
-            Bul ve Değiştir
+            {isEn ? 'Find & Replace' : 'Bul / Değiştir'}
           </button>
           <button
             type="button"
@@ -186,46 +190,77 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
-            Tüm Metni Kopyala
+            {isEn ? 'Text / .md / .txt' : 'Metin (.txt/.md)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('table')}
+            className={`py-2 rounded-lg font-medium transition inline-flex items-center justify-center gap-1 ${
+              tab === 'table'
+                ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Table2 className="w-3.5 h-3.5" />
+            {isEn ? 'Table / CSV' : 'Tablo / Excel'}
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4 safe-pb">
-          {pages.length > 1 && (
-            <div className="flex gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setScope('page')}
-                className={`px-3 py-1.5 rounded-lg border font-medium ${
-                  scope === 'page'
-                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                    : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                Aktif Sayfa ({activePageIndex + 1})
-              </button>
-              <button
-                type="button"
-                onClick={() => setScope('all')}
-                className={`px-3 py-1.5 rounded-lg border font-medium ${
-                  scope === 'all'
-                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                    : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                Tüm PDF ({pages.length} Sayfa)
-              </button>
+          {pages.length > 1 && tab !== 'table' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setScope('page')}
+                  className={`px-3 py-1.5 rounded-lg border font-medium ${
+                    scope === 'page'
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  {isEn ? `Page ${activePageIndex + 1}` : `Aktif Sayfa (${activePageIndex + 1})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope('all')}
+                  className={`px-3 py-1.5 rounded-lg border font-medium ${
+                    scope === 'all'
+                      ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                      : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  {isEn ? `All Pages (${pages.length})` : `Tüm PDF (${pages.length} Sayfa)`}
+                </button>
+              </div>
+              {unscannedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onScanAllPagesOcr}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition disabled:opacity-45"
+                >
+                  <ScanText className="w-3.5 h-3.5" />
+                  {isEn
+                    ? `Scan ${unscannedCount} unscanned`
+                    : `${unscannedCount} Sayfayı Tara (OCR)`}
+                </button>
+              )}
             </div>
           )}
 
-          {tab === 'search' ? (
+          {tab === 'search' && (
             <>
               <div className="space-y-2">
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Belgede ara (ör. 2023, isim, tutar)..."
+                  placeholder={
+                    isEn
+                      ? 'Search text in document...'
+                      : 'Belgede ara (ör. 2026, isim, tutar)...'
+                  }
                   className="w-full rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] focus:border-blue-500 focus:outline-none px-3.5 py-2.5 text-sm text-[var(--ink-primary)]"
                 />
 
@@ -235,7 +270,11 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                       type="text"
                       value={replaceWith}
                       onChange={(e) => setReplaceWith(e.target.value)}
-                      placeholder="Yeni metin (boş bırakırsanız siler)..."
+                      placeholder={
+                        isEn
+                          ? 'Replacement text (leave empty to erase)...'
+                          : 'Yeni metin (boş bırakırsanız siler)...'
+                      }
                       className="flex-1 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] focus:border-blue-500 focus:outline-none px-3.5 py-2 text-sm text-[var(--ink-primary)]"
                     />
                     <button
@@ -245,7 +284,14 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                       className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold disabled:opacity-40 transition"
                     >
                       <Replace className="w-3.5 h-3.5" />
-                      {replaceWith === '' ? 'Tümünü Sil' : 'Tümünü Değiştir'} ({matches.length})
+                      {replaceWith === ''
+                        ? isEn
+                          ? 'Erase All'
+                          : 'Tümünü Sil'
+                        : isEn
+                        ? 'Replace All'
+                        : 'Tümünü Değiştir'}{' '}
+                      ({matches.length})
                     </button>
                   </div>
                 )}
@@ -254,12 +300,12 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
               <div className="space-y-1.5 max-h-64 overflow-y-auto">
                 <p className="text-[11px] text-[var(--ink-muted)]">
                   {query.trim()
-                    ? `${matches.length} eşleşen metin kutusu (düzenlemek için dokunun)`
-                    : `Algılanan metinler (${matches.length})`}
+                    ? `${matches.length} ${isEn ? 'matches' : 'eşleşen metin kutusu'}`
+                    : `${isEn ? 'Detected text regions' : 'Algılanan metinler'} (${matches.length})`}
                 </p>
                 {matches.length === 0 ? (
                   <p className="text-xs text-[var(--ink-muted)] py-6 text-center">
-                    Eşleşen metin bulunamadı.
+                    {isEn ? 'No matching text found.' : 'Eşleşen metin bulunamadı.'}
                   </p>
                 ) : (
                   matches.map(({ pageIndex, region }) => (
@@ -275,50 +321,139 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                       <span className="text-xs font-medium text-[var(--ink-primary)] truncate">
                         {pages.length > 1 && scope === 'all' && (
                           <span className="text-[10px] text-[var(--ink-muted)] mr-1.5">
-                            [Syf {pageIndex + 1}]
+                            [P{pageIndex + 1}]
                           </span>
                         )}
                         {region.text}
                       </span>
                       <span className="text-[11px] text-blue-500 shrink-0 font-medium">
-                        Düzenle →
+                        {isEn ? 'Edit →' : 'Düzenle →'}
                       </span>
                     </button>
                   ))
                 )}
               </div>
             </>
-          ) : (
+          )}
+
+          {tab === 'copy' && (
             <div className="space-y-3">
               <textarea
                 ref={copyAreaRef}
                 readOnly
                 rows={9}
                 value={fullText}
-                placeholder="Henüz algılanmış metin yok."
+                placeholder={isEn ? 'No OCR text detected yet.' : 'Henüz algılanmış metin yok.'}
                 className="w-full rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] p-3 text-xs font-mono text-[var(--ink-primary)] leading-relaxed focus:outline-none"
               />
-
-              <div className="flex gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   disabled={!fullText}
-                  onClick={handleCopyClipboard}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold disabled:opacity-40 transition"
+                  onClick={() =>
+                    copyString(fullText, () => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 2000);
+                    })
+                  }
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold disabled:opacity-40 transition"
                 >
-                  {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  {copied ? 'Panoya Kopyalandı!' : 'Tüm Metni Kopyala'}
+                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? (isEn ? 'Copied!' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}
                 </button>
                 <button
                   type="button"
                   disabled={!fullText}
                   onClick={handleDownloadTxt}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--ink-primary)] disabled:opacity-40 transition"
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] text-xs font-medium disabled:opacity-40 transition"
                 >
-                  <Download className="w-4 h-4" />
-                  .TXT İndir
+                  <Download className="w-3.5 h-3.5" />
+                  .txt
+                </button>
+                <button
+                  type="button"
+                  disabled={!fullText}
+                  onClick={handleDownloadMd}
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] text-xs font-medium disabled:opacity-40 transition"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  .md
                 </button>
               </div>
+            </div>
+          )}
+
+          {tab === 'table' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[var(--ink-secondary)]">
+                {isEn
+                  ? 'OCR coordinates are automatically aligned into rows and columns for Excel / Google Sheets.'
+                  : 'Fiş, fatura veya tablodaki OCR konumları otomatik satır/sütun hizasına dönüştürülür.'}
+              </p>
+
+              {extractedTable.rows.length === 0 ? (
+                <p className="text-xs text-[var(--ink-muted)] py-8 text-center rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)]">
+                  {isEn ? 'No structured rows detected yet.' : 'Henüz tablo satırı algılanmadı.'}
+                </p>
+              ) : (
+                <>
+                  <div className="max-h-60 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-input)]">
+                    <table className="w-full text-xs border-collapse">
+                      <tbody>
+                        {extractedTable.rows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className="border-b border-[var(--border-subtle)] last:border-b-0"
+                          >
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="px-2.5 py-1.5 text-[var(--ink-primary)] border-r border-[var(--border-subtle)] last:border-r-0 whitespace-nowrap"
+                              >
+                                {cell || '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyString(tableToTsv(extractedTable), () => {
+                          setCopiedTsv(true);
+                          setTimeout(() => setCopiedTsv(false), 2000);
+                        })
+                      }
+                      className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold transition"
+                    >
+                      {copiedTsv ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedTsv
+                        ? isEn
+                          ? 'Copied for Excel!'
+                          : 'Excel İçin Kopyalandı!'
+                        : isEn
+                        ? 'Copy for Excel (TSV)'
+                        : 'Excel İçin Kopyala (TSV)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsv}
+                      className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-hover-strong)] border border-[var(--border-subtle)] text-[var(--ink-primary)] text-xs font-medium transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {isEn ? 'Download .csv' : '.csv İndir'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

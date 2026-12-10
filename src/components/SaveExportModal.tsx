@@ -8,9 +8,10 @@ import {
   Image as ImageIcon,
   Printer,
   Share2,
+  ShieldCheck,
   X
 } from 'lucide-react';
-import { ActiveDocument, PdfExportQuality } from '../types';
+import { ActiveDocument, PdfExportQuality, UiLanguage } from '../types';
 import { supportsLocalFolderPicker } from '../storage/archiveDb';
 
 export type ExportFormat = 'png' | 'jpeg' | 'webp' | 'pdf';
@@ -23,12 +24,15 @@ export interface ExportOptions {
   pageScope: ExportPageScope;
   searchablePdf: boolean;
   maxPdfBytes: number | null;
+  footerPageNumbers: boolean;
+  footerDate: boolean;
 }
 
 interface SaveExportModalProps {
   open: boolean;
   document: ActiveDocument | null;
   storageFolderName: string | null;
+  uiLanguage: UiLanguage;
   busy: boolean;
   onClose: () => void;
   onChooseFolder: () => Promise<void>;
@@ -68,6 +72,7 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
   open,
   document: doc,
   storageFolderName,
+  uiLanguage,
   busy,
   onClose,
   onChooseFolder,
@@ -76,6 +81,7 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
   onCopyImageToClipboard,
   onPrint
 }) => {
+  const isEn = uiLanguage === 'en';
   const defaultBase = (doc?.name || 'belge').replace(/\.[^.]+$/, '').trim();
   const [baseName, setBaseName] = useState(`${defaultBase}-duzenlenmis`);
   const [format, setFormat] = useState<ExportFormat>(
@@ -85,6 +91,8 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
   const [pageScope, setPageScope] = useState<ExportPageScope>('all');
   const [searchablePdf, setSearchablePdf] = useState(true);
   const [maxPdfBytes, setMaxPdfBytes] = useState<number | null>(null);
+  const [footerPageNumbers, setFooterPageNumbers] = useState(false);
+  const [footerDate, setFooterDate] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
 
   useEffect(() => {
@@ -109,7 +117,9 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
     pdfQuality,
     pageScope: format === 'pdf' ? pageScope : 'current',
     searchablePdf,
-    maxPdfBytes
+    maxPdfBytes,
+    footerPageNumbers,
+    footerDate
   });
 
   const estLabel = formatSize(estimateBytes(doc, buildOpts()));
@@ -260,11 +270,41 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
             </div>
 
             <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer pt-0.5">
-              <span>Aranabilir PDF (OCR metin katmanı ekle)</span>
+              <span>
+                {isEn
+                  ? 'Searchable PDF (embed OCR text layer)'
+                  : 'Aranabilir PDF (OCR metin katmanı ekle)'}
+              </span>
               <input
                 type="checkbox"
                 checked={searchablePdf}
                 onChange={(e) => setSearchablePdf(e.target.checked)}
+                className="w-4 h-4 accent-blue-500 rounded"
+              />
+            </label>
+
+            <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer">
+              <span>
+                {isEn
+                  ? 'Add page numbers in footer (1 / N)'
+                  : 'Alt bilgiye sayfa numarası ekle (1 / N)'}
+              </span>
+              <input
+                type="checkbox"
+                checked={footerPageNumbers}
+                onChange={(e) => setFooterPageNumbers(e.target.checked)}
+                className="w-4 h-4 accent-blue-500 rounded"
+              />
+            </label>
+
+            <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer">
+              <span>
+                {isEn ? 'Add date stamp in footer' : 'Alt bilgiye tarih damgası ekle'}
+              </span>
+              <input
+                type="checkbox"
+                checked={footerDate}
+                onChange={(e) => setFooterDate(e.target.checked)}
                 className="w-4 h-4 accent-blue-500 rounded"
               />
             </label>
@@ -300,6 +340,15 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
             )}
           </div>
         )}
+
+        <div className="rounded-xl bg-emerald-500/[0.08] border border-emerald-500/25 px-3 py-2 flex items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
+          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span>
+            {isEn
+              ? 'Camera EXIF, GPS location & identifying PDF metadata are automatically stripped on export.'
+              : 'Kamera EXIF, GPS konum ve kimlik içeren PDF meta verileri dışa aktarımda otomatik temizlenir.'}
+          </span>
+        </div>
 
         <div className="rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-2">
           <div className="min-w-0">

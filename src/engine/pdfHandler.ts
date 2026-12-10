@@ -1,23 +1,77 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { DocumentPage, PdfExportQuality, PdfExportSettings } from '../types';
 import { loadImage } from './filters';
+import { flattenPageDataUrl } from './layers';
 
 // Point PDF.js to our locally hosted worker for 100% offline PWA functionality
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${window.location.origin}/vendor/pdfjs/pdf.worker.min.mjs`;
 
+export class PdfPasswordRequiredError extends Error {
+  readonly reason: 'needed' | 'incorrect';
+  constructor(reason: 'needed' | 'incorrect') {
+    super(
+      reason === 'incorrect'
+        ? 'PDF şifresi hatalı.'
+        : 'Bu PDF dosyası şifre ile korunuyor.'
+    );
+    this.name = 'PdfPasswordRequiredError';
+    this.reason = reason;
+  }
+}
+
+/**
+ * Parses a human page range string such as "1-3, 5, 7-8" into sorted, unique 0-based indices.
+ */
+export function parsePageRange(input: string, maxPages: number): number[] {
+  const result = new Set<number>();
+  const parts = input.split(/[,;]+/);
+  for (const raw of parts) {
+    const token = raw.trim();
+    if (!token) continue;
+    const rangeMatch = token.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (rangeMatch) {
+      const a = Math.max(1, Math.min(maxPages, Number(rangeMatch[1])));
+      const b = Math.max(1, Math.min(maxPages, Number(rangeMatch[2])));
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let i = lo; i <= hi; i++) result.add(i - 1);
+    } else if (/^\d+$/.test(token)) {
+      const n = Number(token);
+      if (n >= 1 && n <= maxPages) result.add(n - 1);
+    }
+  }
+  return Array.from(result).sort((a, b) => a - b);
+}
+
 /**
  * Renders every page of a user-selected PDF file into memory-efficient high-DPI
- * data URLs so multi-page PDFs open smoothly on mobile without exhausting RAM.
+ * data URLs, supporting password-protected PDFs 100% locally.
  */
 export async function loadPdfPages(
   file: File,
-  onProgress?: (current: number, total: number) => void
+  onProgress?: (current: number, total: number) => void,
+  password?: string
 ): Promise<DocumentPage[]> {
   const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-  const pdf = await loadingTask.promise;
+  const loadingTask = pdfjsLib.getDocument({
+    data: arrayBuffer,
+    password: password || undefined
+  });
+
+  let pdf: pdfjsLib.PDFDocumentProxy;
+  try {
+    pdf = await loadingTask.promise;
+  } catch (err: unknown) {
+    const anyErr = err as { name?: string; code?: number };
+    if (anyErr?.name === 'PasswordException') {
+      const reason = anyErr.code === 2 ? 'incorrect' : 'needed';
+      throw new PdfPasswordRequiredError(reason);
+    }
+    throw err;
+  }
+
   const totalPages = pdf.numPages;
   const pages: DocumentPage[] = [];
 
@@ -57,7 +111,8 @@ export async function loadPdfPages(
       currentDataUrl: dataUrl,
       width: canvas.width,
       height: canvas.height,
-      regions: []
+      regions: [],
+      layers: []
     });
   }
 
@@ -105,7 +160,7 @@ async function renderPageBytesForPdf(
 
 /**
  * Safely maps non-WinAnsi characters (like Turkish ğ/ş/ı/İ) so invisible OCR
- * search text layers never crash pdf-lib's StandardFonts encoder offline.
+ * search text layers and PDF footers never crash pdf-lib's StandardFonts encoder offline.
  */
 export function toWinAnsiSafe(text: string): string {
   return text
@@ -122,17 +177,38 @@ async function buildPdfOnce(
   pages: DocumentPage[],
   maxLongEdge: number,
   jpegQuality: number,
-  searchable: boolean
+  opts: PdfExportSettings
 ): Promise<Blob> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
-  const searchFont = searchable
-    ? await pdfDoc.embedFont(StandardFonts.Helvetica)
-    : null;
 
-  for (const page of pages) {
+  // Strip identifying PDF metadata for privacy
+  pdfDoc.setTitle('');
+  pdfDoc.setAuthor('');
+  pdfDoc.setSubject('');
+  pdfDoc.setKeywords([]);
+  pdfDoc.setCreator('DocFix');
+  pdfDoc.setProducer('DocFix');
+
+  const needsFont =
+    Boolean(opts.searchable) ||
+    Boolean(opts.footerPageNumbers) ||
+    Boolean(opts.footerDate);
+  const stdFont = needsFont ? await pdfDoc.embedFont(StandardFonts.Helvetica) : null;
+
+  const dateText = opts.footerDate
+    ? new Intl.DateTimeFormat('tr-TR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      }).format(new Date())
+    : '';
+
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+    const flattenedUrl = await flattenPageDataUrl(page);
     const encoded = await renderPageBytesForPdf(
-      page.currentDataUrl,
+      flattenedUrl,
       maxLongEdge,
       jpegQuality
     );
@@ -150,7 +226,7 @@ async function buildPdfOnce(
       height: pageH
     });
 
-    if (searchFont && page.regions.length > 0) {
+    if (opts.searchable && stdFont && page.regions.length > 0) {
       const sx = pageW / Math.max(1, page.width);
       const sy = pageH / Math.max(1, page.height);
       for (const r of page.regions) {
@@ -165,12 +241,45 @@ async function buildPdfOnce(
             x,
             y,
             size: fontSize,
-            font: searchFont,
+            font: stdFont,
             opacity: 0
           });
         } catch {
           // skip unencodable glyph cleanly
         }
+      }
+    }
+
+    if ((opts.footerPageNumbers || opts.footerDate) && stdFont) {
+      const parts: string[] = [];
+      if (opts.footerDate && dateText) parts.push(dateText);
+      if (opts.footerPageNumbers) parts.push(`${pIdx + 1} / ${pages.length}`);
+      const footerStr = toWinAnsiSafe(parts.join('  •  '));
+      if (footerStr) {
+        const fSize = 9;
+        const textWidth = stdFont.widthOfTextAtSize(footerStr, fSize);
+        const x =
+          opts.footerPosition === 'bottom-right'
+            ? Math.max(12, pageW - textWidth - 18)
+            : Math.max(12, (pageW - textWidth) / 2);
+        const y = 10;
+        // Soft subtle translucent white pill behind footer text so it stays readable
+        pdfPage.drawRectangle({
+          x: x - 6,
+          y: y - 3,
+          width: textWidth + 12,
+          height: fSize + 6,
+          color: rgb(1, 1, 1),
+          opacity: 0.78
+        });
+        pdfPage.drawText(footerStr, {
+          x,
+          y,
+          size: fSize,
+          font: stdFont,
+          color: rgb(0.22, 0.25, 0.32),
+          opacity: 0.92
+        });
       }
     }
   }
@@ -181,8 +290,8 @@ async function buildPdfOnce(
 
 /**
  * Exports one or multiple edited DocumentPages into a clean, print-ready PDF Blob
- * supporting compact/high tiers, invisible searchable OCR text layer, and target
- * file-size compression (e.g. <2MB for e-Devlet / email limits).
+ * supporting compact/high tiers, invisible searchable OCR text layer, target
+ * file-size compression, editable layers flattening, metadata stripping, and footers.
  */
 export async function exportPagesToPdfBlob(
   pages: DocumentPage[],
@@ -194,11 +303,9 @@ export async function exportPagesToPdfBlob(
   let maxLongEdge = opts.quality === 'compact' ? 1600 : 2800;
   let jpegQuality =
     opts.jpegQualityOverride ?? (opts.quality === 'compact' ? 0.8 : 0.95);
-  const searchable = Boolean(opts.searchable);
 
-  let blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, searchable);
+  let blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts);
 
-  // Iteratively compress down to fit under target maxBytes (e.g. <2MB or <5MB)
   if (opts.maxBytes && blob.size > opts.maxBytes) {
     const steps: Array<[number, number]> = [
       [1400, 0.7],
@@ -209,7 +316,7 @@ export async function exportPagesToPdfBlob(
       if (blob.size <= opts.maxBytes) break;
       maxLongEdge = Math.min(maxLongEdge, edge);
       jpegQuality = Math.min(jpegQuality, q);
-      blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, searchable);
+      blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts);
     }
   }
 

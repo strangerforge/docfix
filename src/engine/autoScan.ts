@@ -1368,7 +1368,11 @@ export async function autoEnhanceDocumentDataUrl(
   workCanvas = buildUnfilteredWarped(img, quad);
   cropped = Boolean(quad);
 
-  normalizeIlluminationAndScan(workCanvas, scanMode);
+  if (scanMode === 'adaptive') {
+    applyAdaptiveShadowCleanOnCanvas(workCanvas);
+  } else {
+    normalizeIlluminationAndScan(workCanvas, scanMode);
+  }
 
   const { canvas: leveledCanvas, angleDeg } = deskewByContentLines(workCanvas);
 
@@ -1506,6 +1510,221 @@ export async function combineTwoPagesToA4(
 
   drawSlot(img1, marginY);
   drawSlot(img2, marginY + slotH + gapY);
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: a4W,
+    height: a4H
+  };
+}
+
+/**
+ * Local integral-image illumination division + adaptive contrast normalization.
+ * Eliminates harsh phone shadows and yellow ambient lighting while preserving crisp ink
+ * and colored stamps/signatures on bright white paper.
+ */
+export function applyAdaptiveShadowCleanOnCanvas(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  // Compute local background on a fast downsampled grid for O(N) speed even at 4K
+  const scale = Math.min(1, 320 / Math.max(w, h));
+  const sw = Math.max(16, Math.round(w * scale));
+  const sh = Math.max(16, Math.round(h * scale));
+  const small = document.createElement('canvas');
+  small.width = sw;
+  small.height = sh;
+  const sCtx = small.getContext('2d', { willReadFrequently: true });
+  if (!sCtx) return;
+  sCtx.drawImage(canvas, 0, 0, sw, sh);
+  const sd = sCtx.getImageData(0, 0, sw, sh).data;
+
+  // Local max-percentile (morphological closing approximation) to estimate paper surface without ink bleed
+  const rad = Math.max(6, Math.round(Math.min(sw, sh) * 0.06));
+  const stride = sw + 1;
+  const intR = new Float64Array((sw + 1) * (sh + 1));
+  const intG = new Float64Array((sw + 1) * (sh + 1));
+  const intB = new Float64Array((sw + 1) * (sh + 1));
+
+  // First pass: soft highlight bias so dark text strokes contribute less to local paper estimate
+  const paperR = new Float32Array(sw * sh);
+  const paperG = new Float32Array(sw * sh);
+  const paperB = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      let maxLum = -1;
+      let mr = 240;
+      let mg = 240;
+      let mb = 240;
+      const y0 = Math.max(0, y - 3);
+      const y1 = Math.min(sh - 1, y + 3);
+      const x0 = Math.max(0, x - 3);
+      const x1 = Math.min(sw - 1, x + 3);
+      for (let yy = y0; yy <= y1; yy += 2) {
+        for (let xx = x0; xx <= x1; xx += 2) {
+          const i = (yy * sw + xx) * 4;
+          const lum = 0.299 * sd[i] + 0.587 * sd[i + 1] + 0.114 * sd[i + 2];
+          if (lum > maxLum) {
+            maxLum = lum;
+            mr = sd[i];
+            mg = sd[i + 1];
+            mb = sd[i + 2];
+          }
+        }
+      }
+      const pi = y * sw + x;
+      paperR[pi] = mr;
+      paperG[pi] = mg;
+      paperB[pi] = mb;
+    }
+  }
+
+  // Build integral images of local paper estimate
+  for (let y = 1; y <= sh; y++) {
+    let rowR = 0;
+    let rowG = 0;
+    let rowB = 0;
+    for (let x = 1; x <= sw; x++) {
+      const pi = (y - 1) * sw + (x - 1);
+      rowR += paperR[pi];
+      rowG += paperG[pi];
+      rowB += paperB[pi];
+      const idx = y * stride + x;
+      intR[idx] = intR[idx - stride] + rowR;
+      intG[idx] = intG[idx - stride] + rowG;
+      intB[idx] = intB[idx - stride] + rowB;
+    }
+  }
+
+  // Smooth local background map
+  const bgR = new Float32Array(sw * sh);
+  const bgG = new Float32Array(sw * sh);
+  const bgB = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y++) {
+    const y0 = Math.max(0, y - rad);
+    const y1 = Math.min(sh, y + rad + 1);
+    for (let x = 0; x < sw; x++) {
+      const x0 = Math.max(0, x - rad);
+      const x1 = Math.min(sw, x + rad + 1);
+      const area = Math.max(1, (x1 - x0) * (y1 - y0));
+      const a = y0 * stride + x0;
+      const b = y0 * stride + x1;
+      const c = y1 * stride + x0;
+      const e = y1 * stride + x1;
+      const pi = y * sw + x;
+      bgR[pi] = Math.max(40, (intR[e] - intR[b] - intR[c] + intR[a]) / area);
+      bgG[pi] = Math.max(40, (intG[e] - intG[b] - intG[c] + intG[a]) / area);
+      bgB[pi] = Math.max(40, (intB[e] - intB[b] - intB[c] + intB[a]) / area);
+    }
+  }
+
+  // Divide full-resolution image by bilinearly interpolated local background
+  for (let y = 0; y < h; y++) {
+    const fy = (y / Math.max(1, h - 1)) * (sh - 1);
+    const iy0 = Math.floor(fy);
+    const iy1 = Math.min(sh - 1, iy0 + 1);
+    const ty = fy - iy0;
+    for (let x = 0; x < w; x++) {
+      const fx = (x / Math.max(1, w - 1)) * (sw - 1);
+      const ix0 = Math.floor(fx);
+      const ix1 = Math.min(sw - 1, ix0 + 1);
+      const tx = fx - ix0;
+
+      const i00 = iy0 * sw + ix0;
+      const i10 = iy0 * sw + ix1;
+      const i01 = iy1 * sw + ix0;
+      const i11 = iy1 * sw + ix1;
+
+      const br =
+        (bgR[i00] * (1 - tx) + bgR[i10] * tx) * (1 - ty) +
+        (bgR[i01] * (1 - tx) + bgR[i11] * tx) * ty;
+      const bg =
+        (bgG[i00] * (1 - tx) + bgG[i10] * tx) * (1 - ty) +
+        (bgG[i01] * (1 - tx) + bgG[i11] * tx) * ty;
+      const bb =
+        (bgB[i00] * (1 - tx) + bgB[i10] * tx) * (1 - ty) +
+        (bgB[i01] * (1 - tx) + bgB[i11] * tx) * ty;
+
+      const idx = (y * w + x) * 4;
+      let r = (d[idx] / br) * 252;
+      let g = (d[idx + 1] / bg) * 252;
+      let b = (d[idx + 2] / bb) * 252;
+
+      // Clean near-white paper & deepen crisp ink while keeping colored stamps intact
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum > 224 && sat < 24) {
+        r = 255;
+        g = 255;
+        b = 255;
+      } else if (lum < 170) {
+        const boost = 0.88;
+        r *= boost;
+        g *= boost;
+        b *= boost;
+      }
+
+      d[idx] = Math.max(0, Math.min(255, Math.round(r)));
+      d[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      d[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
+export async function adaptiveShadowCleanDataUrl(
+  dataUrl: string
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImage(dataUrl);
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas oluşturulamadı.');
+  ctx.drawImage(img, 0, 0);
+  applyAdaptiveShadowCleanOnCanvas(canvas);
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: canvas.width,
+    height: canvas.height
+  };
+}
+
+/**
+ * Centers and fits any image cleanly on a print-ready white A4 page (1654x2339 @ 200 DPI).
+ */
+export async function fitImageToA4DataUrl(
+  dataUrl: string
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImage(dataUrl);
+  const a4W = 1654;
+  const a4H = 2339;
+  const margin = 96;
+  const slotW = a4W - margin * 2;
+  const slotH = a4H - margin * 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = a4W;
+  canvas.height = a4H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('A4 sayfası oluşturulamadı.');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, a4W, a4H);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const scale = Math.min(slotW / img.naturalWidth, slotH / img.naturalHeight);
+  const dw = Math.round(img.naturalWidth * scale);
+  const dh = Math.round(img.naturalHeight * scale);
+  const dx = Math.round((a4W - dw) / 2);
+  const dy = Math.round((a4H - dh) / 2);
+  ctx.drawImage(img, dx, dy, dw, dh);
 
   return {
     dataUrl: canvas.toDataURL('image/png'),

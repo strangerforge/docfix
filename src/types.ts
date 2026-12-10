@@ -1,6 +1,10 @@
+export type UiLanguage = 'tr' | 'en';
+
 export type OcrLanguage = 'tur+eng' | 'tur' | 'eng';
 
-export type AutoScanMode = 'color' | 'bw' | 'soft';
+export type AutoScanMode = 'color' | 'bw' | 'soft' | 'adaptive';
+
+export type CropPreset = 'free' | 'a4' | 'a5' | 'id-card' | 'square' | 'receipt';
 
 export type RedactStyle = 'pixelate' | 'blur' | 'black' | 'white';
 
@@ -13,6 +17,9 @@ export interface PdfExportSettings {
   searchable?: boolean;
   maxBytes?: number | null; // e.g. 2 * 1024 * 1024 for <2MB
   jpegQualityOverride?: number; // 0.45..0.96
+  footerPageNumbers?: boolean;
+  footerDate?: boolean;
+  footerPosition?: 'bottom-center' | 'bottom-right';
 }
 
 export interface Point2D {
@@ -90,6 +97,73 @@ export const DEFAULT_ADJUSTMENTS: ImageAdjustments = {
   sharpness: 0
 };
 
+export interface WatermarkConfig {
+  text: string;
+  includeDate: boolean;
+  layout: 'tiled' | 'single';
+  angle: number; // -60..60 deg
+  opacity: number; // 0.06..0.6
+  fontSize: number; // relative % of page min edge (2..12)
+  color: string;
+}
+
+export type PiiCategory =
+  | 'tckn'
+  | 'iban'
+  | 'phone'
+  | 'email'
+  | 'plate'
+  | 'card';
+
+export interface PiiMatch {
+  id: string;
+  category: PiiCategory;
+  pageIndex: number;
+  regionId: string;
+  matchedText: string;
+  fullText: string;
+  bbox: BoundingBox;
+  verified: boolean;
+}
+
+export type CanvasLayerKind = 'image' | 'annotation' | 'text' | 'watermark';
+
+export interface CanvasLayer {
+  id: string;
+  kind: CanvasLayerKind;
+  label: string;
+  visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  opacity: number;
+  naturalBlend?: boolean;
+  // Image / stamp / QR layer payload
+  dataUrl?: string;
+  // Text / form-profile layer payload
+  text?: string;
+  fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: '400' | '700';
+  color?: string;
+  bgColor?: string;
+  // Annotation layer payload
+  annotationTool?: AnnotationTool;
+  start?: Point2D;
+  end?: Point2D;
+  strokeWidth?: number;
+  // Watermark payload
+  watermark?: WatermarkConfig;
+}
+
+export interface FormProfileField {
+  id: string;
+  label: string;
+  value: string;
+}
+
 export interface DocumentPage {
   index: number;
   originalDataUrl: string;
@@ -97,6 +171,7 @@ export interface DocumentPage {
   width: number;
   height: number;
   regions: TextRegion[];
+  layers?: CanvasLayer[];
 }
 
 export interface ActiveDocument {
@@ -117,6 +192,7 @@ export interface HistorySnapshot {
   width: number;
   height: number;
   regions: TextRegion[];
+  layers?: CanvasLayer[];
   label: string;
 }
 
@@ -154,6 +230,7 @@ export interface ArchivedItem {
 
 export interface AppSettings {
   theme: 'dark' | 'light';
+  uiLanguage: UiLanguage;
   autoScanMode: AutoScanMode;
   ocrLanguage: OcrLanguage;
   ocrGranularity: 'line' | 'word';

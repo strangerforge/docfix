@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, ImagePlus, Layers, RefreshCw, Trash2, X } from 'lucide-react';
+import { Camera, Check, ImagePlus, Layers, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
+import { autoEnhanceDocumentDataUrl } from '../engine/autoScan';
 
 interface CameraModalProps {
   open: boolean;
@@ -20,6 +21,8 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [multiPageMode, setMultiPageMode] = useState(false);
+  const [autoCleanOnSnap, setAutoCleanOnSnap] = useState(true);
+  const [processingSnap, setProcessingSnap] = useState(false);
   const [capturedPages, setCapturedPages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -81,17 +84,29 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   if (!open) return null;
 
-  const handleSnap = () => {
+  const handleSnap = async () => {
     const video = videoRef.current;
-    if (!video || !ready) return;
+    if (!video || !ready || processingSnap) return;
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth || 1920;
     canvas.height = video.videoHeight || 1080;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.95);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+
+    if (autoCleanOnSnap) {
+      setProcessingSnap(true);
+      try {
+        const cleaned = await autoEnhanceDocumentDataUrl(dataUrl, { mode: 'adaptive' });
+        dataUrl = cleaned.dataUrl;
+      } catch {
+        // fallback to raw frame
+      } finally {
+        setProcessingSnap(false);
+      }
+    }
 
     if (multiPageMode) {
       setCapturedPages((prev) => [...prev, dataUrl]);
@@ -126,6 +141,19 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           >
             <Layers className="w-3.5 h-3.5" />
             <span>{multiPageMode ? 'Çoklu Sayfa (PDF)' : 'Tek Sayfa'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAutoCleanOnSnap((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition ${
+              autoCleanOnSnap
+                ? 'bg-emerald-600 border-emerald-500 text-white'
+                : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
+            }`}
+            title="Çekim sonrası otomatik köşe kırpma ve gölge temizleme"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Oto Tarama</span>
           </button>
         </div>
 
@@ -230,7 +258,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
           <button
             type="button"
-            disabled={!ready}
+            disabled={!ready || processingSnap}
             onClick={handleSnap}
             className="w-16 h-16 rounded-full bg-zinc-100 border-4 border-zinc-400 flex items-center justify-center active:scale-95 transition disabled:opacity-35 shadow-[0_6px_20px_rgba(0,0,0,0.6)]"
             aria-label="Fotoğraf Çek"
