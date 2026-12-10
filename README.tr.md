@@ -94,7 +94,7 @@ docfix/
 │   │   └── __tests__/           # Çekirdek, motor, PII, tarama/dewarp, tablo, XLSX, DOCX & PDF testleri
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
-│   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera & testler (toplam 40)
+│   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera & testler (toplam 41)
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Otomatik güvenlik ve başlık değişmezleri testi
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim, bileşen ve güvenlik testleri (40/40)
+npm test          # Vitest birim, bileşen ve güvenlik testleri (41/41)
 npm run build     # Üretim PWA derlemesi
 ```
 

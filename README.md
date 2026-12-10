@@ -94,7 +94,7 @@ docfix/
 │   │   └── __tests__/           # Core, engine, PII, auto-scan/dewarp, table, XLSX, DOCX & PDF tests
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
-│   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera & tests (40 total)
+│   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera & tests (41 total)
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Automated static security & header invariant tests
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit, component & security tests (40/40)
+npm test          # Vitest unit, component & security tests (41/41)
 npm run build     # Production PWA build
 ```
 
