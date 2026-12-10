@@ -88,10 +88,10 @@ docfix/
 │   │   ├── styleDetector.ts     # Ink/background segmentation, font & baseline estimation
 │   │   ├── inpaint.ts           # Patch-based region & brush/rectangle canvas inpainting
 │   │   ├── filters.ts           # Adjustments, wet-signature extraction, redaction, stamps & clone
-│   │   ├── ocr.ts               # Local offline Tesseract.js WASM OCR wrapper (EN/TR)
-│   │   ├── pdfHandler.ts        # Password PDF unlock, merge/split, footers & searchable PDF export
+│   │   ├── ocr.ts               # Local offline Tesseract.js WASM OCR (EN/TR) + dark table-border pre-pass
+│   │   ├── pdfHandler.ts        # Native PDF text layer, password unlock, merge/split, footers & searchable PDF
 │   │   ├── textRenderer.ts      # Style-matched replacement text layout & rendering
-│   │   └── __tests__/           # Core, engine, table, XLSX & DOCX unit tests (32 tests)
+│   │   └── __tests__/           # Core, engine, table, XLSX, DOCX & PDF text-layer tests (33 tests)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
 │   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit & security tests (32/32)
+npm test          # Vitest unit & security tests (33/33)
 npm run build     # Production PWA build
 ```
 

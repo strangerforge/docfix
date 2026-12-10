@@ -88,10 +88,10 @@ docfix/
 │   │   ├── styleDetector.ts     # Mürekkep/arka plan ayrımı, yazı tipi ve satır analizi
 │   │   ├── inpaint.ts           # Bölge ve fırça/dörtgen maskesi tabanlı inpainting motoru
 │   │   ├── filters.ts           # Filtreler, kağıttan imza çıkarma, sansür, kaşe ve klon aracı
-│   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR sarmalayıcısı (EN/TR)
-│   │   ├── pdfHandler.ts        # Şifreli PDF açma, birleştirme/ayırma, alt bilgi & aranabilir PDF
+│   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR (EN/TR) + siyah kenarlık ön-işlemi
+│   │   ├── pdfHandler.ts        # Yerel PDF metin katmanı, şifreli PDF açma, birleştirme/ayırma & dışa aktarma
 │   │   ├── textRenderer.ts      # Stil uyumlu metin yerleşimi ve çizimi
-│   │   └── __tests__/           # Çekirdek, motor, tablo, XLSX & DOCX birim testleri (32 test)
+│   │   └── __tests__/           # Çekirdek, motor, tablo, XLSX, DOCX & PDF metin katmanı testleri (33 test)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
 │   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim ve güvenlik testleri (32/32)
+npm test          # Vitest birim ve güvenlik testleri (33/33)
 npm run build     # Üretim PWA derlemesi
 ```
 
