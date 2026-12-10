@@ -9,7 +9,7 @@
 <h1 align="center">DocFix</h1>
 
 <p align="center">
-  <strong>Yerel-öncelikli, çevrimdışı çalışan belge temizleme, sansürleme ve düzenleme PWA uygulaması.</strong>
+  <strong>Yerel-öncelikli, çevrimdışı belge stüdyosu — temizleme, akıllı PII sansürleme, filigran, düzenlenebilir katmanlar, QR ve çok sayfalı PDF araçları.</strong>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="Lisans: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mod-%C3%87evrimd%C4%B1%C5%9F%C4%B1%20PWA-10B981.svg" alt="Çevrimdışı PWA" />
+  <a href="https://github.com/strangerforge/docfix/releases/latest"><img src="https://img.shields.io/github/v/release/strangerforge/docfix?style=flat&color=0EA5E9&label=S%C3%BCr%C3%BCm" alt="Son Sürüm" /></a>&nbsp;<a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="Lisans: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mod-%C3%87evrimd%C4%B1%C5%9F%C4%B1%20PWA-10B981.svg" alt="Çevrimdışı PWA" />
 </p>
 
 <p align="center">
@@ -28,23 +28,25 @@
 
 ## Genel Bakış
 
-**DocFix**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, hassas alanları sansürlemek, işaretlemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
+**DocFix v2.0**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, hassas kişisel verileri sansürlemek, filigran eklemek, form doldurmak ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
 
-Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), piksel tabanlı **inpainting**, **yazı stili analizi**, **otomatik belge tarama / perspektif düzeltme**, **gizlilik sansürleme (redaction)**, **imza/kaşe** ve **PDF dışa aktarma** araçlarını bir araya getirir.
+Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), **algoritma doğrulamalı PII tarama**, **güvenlik filigranı**, **düzenlenebilir nesne katmanları**, **adaptif gölge temizleme & 2× netleştirme**, **çevrimdışı QR/barkod araçları**, **Excel/CSV tablo çıkarma**, **PDF birleştirme/ayırma/şifreli PDF açma** ve **toplu işlem** özelliklerini tek çatı altında sunar.
 
 ### Öne Çıkan Özellikler
 
-- **%100 Çevrimdışı Çekirdek:** Türkçe/İngilizce OCR (`tessdata`), görüntü işleme, sansürleme ve PDF oluşturma işlemleri WebAssembly ve Canvas 2D ile tamamen tarayıcı içinde çalışır.
-- **Gizlilik Sansürleme ve Desen Koruyucu Temizleme:** Hassas verileri karartma/pikselleştirme/bulanıklaştırma ile gizleyin veya fırça/dikdörtgen seçimiyle arka plan dokusunu koruyarak temizleyin.
-- **Stil Uyumlu Metin Düzenleme:** Belgedeki mürekkep rengini, kağıt tonunu, punto boyutunu ve hizalamayı analiz ederek taslak düzeltmelerinde görsel bütünlüğü korur.
-- **Otomatik Tarama ve Görsel İyileştirme:** Köşe tespiti, perspektif düzeltme, gölge temizleme, siyah-beyaz/belge filtreleri, kırpma, döndürme ve tek A4 sayfada iki sayfa birleştirme.
-- **PDF ve Mobil Akışlar:** Çok sayfalı PDF yükleme (`pdfjs-dist`), kompakt/yüksek kaliteli PDF dışa aktarma (`pdf-lib`), Android/PWA Web Share Target (`sw-share.js`), yerel IndexedDB arşivi (`idb`) ve seçilen klasöre kaydetme.
+- **%100 Çevrimdışı Çekirdek, TR / EN Dil & Açık / Koyu Tema:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, ofis için Açık veya Koyu modu seçin; tüm OCR (`eng` + `tur`), görüntü işleme ve PDF adımları tarayıcıda yerel çalışır.
+- **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** OCR çıktısında **T.C. Kimlik No (algoritma doğrulamalı)**, **TR IBAN (Mod-97)**, **kredi kartı (Luhn)**, telefon, e-posta ve araç plakalarını otomatik bulur; seçilenleri karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
+- **Filigran & Düzenlenebilir Nesne Katmanları:** Tarihli çapraz güvenlik filigranları, **kağıttan çekilip şeffaf çıkarılmış ıslak imzalar**, hazır kaşeler, **hızlı form doldurma profilleri**, QR kodları ve işaretlemeler dışa aktarılana kadar **taşınabilir, boyutlandırılabilir ve gizlenebilir katmanlar** olarak yönetilir.
+- **Adaptif Gölge Temizleme & Cihaz İçi Netleştirme:** İntegral görüntü tabanlı lokal aydınlatma düzeltmesi sarı ışık ve telefon gölgelerini berrak beyaza çevirir; **2× metin süper-çözünürlük**, **gürültü temizleme**, opsiyonel yerel `.onnx` dosya yuvası ve **Öncesi / Sonrası kaydırma perdesi** içerir.
+- **Eksiksiz PDF & Toplu İşlem Akışı:** **Şifreli PDF'leri** yerelde açın, birden fazla PDF/fotoğrafı birleştirin, **sayfa aralığı (`1-3, 7`) ile ayrı PDF ayırın**, ön-arka A4 birleştirin, **sayfa numarası ve tarih alt bilgisi** ekleyin, `< 2 MB` / `< 5 MB` boyut hedefi seçin veya **Toplu İşlem** ile 30 fotoğrafı tek seferde tarayıp PDF yapın.
+- **Tablo / CSV, QR Araçları & İşletim Sistemi Entegrasyonu:** OCR metinlerini **`.txt`**, **`.md`** veya Excel uyumlu **TSV / `.csv`** tablo olarak dışa aktarın; belgedeki QR/barkodları yerelde okuyun, gizleyin veya yeni QR ekleyin; **A4 / A5 / Kimlik / 1:1 / Fiş** şablonlarıyla kırpın ve **A4'e Sığdır** kullanın; **Windows / macOS "Birlikte Aç → DocFix"** (`file_handlers`), **Seri Çok Sayfalı Kamera Tarama**, `Space+Sürükle` pan, `Ctrl+Tekerlek` zoom ve kısayol kılavuzu (`?`) ile hız kazanın.
 
 ---
 
 ## Gizlilik ve Güvenlik
 
 - **Tasarım gereği %100 yerel:** Belgeler hiçbir koşulda tarayıcınızdan dışarı gönderilmez; tüm işlemler tamamen cihazınızda gerçekleşir.
+- **Otomatik EXIF & PDF meta veri temizliği:** Kamera konum/EXIF bilgileri ve kimlik içeren PDF meta verileri dışa aktarımda otomatik temizlenir.
 - **Sunucu yok, üyelik yok, telemetri yok:** Kayıt ekranı, analitik takip veya harici dosya yükleme bulunmaz.
 - **Sertleştirilmiş istemci yüzeyi:** Sıkı Content-Security-Policy (`vercel.json`), sıfır `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, Share Target servis çalışanında origin + MIME + 50 MiB boyut kontrolü ve otomatik güvenlik testleri (`tests/security.test.mjs`).
 
@@ -54,7 +56,7 @@ Güvenlik politikası için bkz. [SECURITY.md](./SECURITY.md).
 
 ## Sorumlu Kullanım
 
-DocFix; **gizlilik/PII sansürleme**, **taranmış not ve taslaklardaki yazım hatalarını düzeltme**, **form işaretleme** ve **imza/kaşe ekleme** gibi meşru kişisel ve ekip içi belge akışları için tasarlanmıştır. Resmi, hukuki veya mali belgelerde tahrifat amacıyla kullanılmamalıdır.
+DocFix; **gizlilik/PII sansürleme**, **güvenlik filigranı ekleme**, **taranmış not ve taslakları temizleme**, **form doldurma**, **tablo çıkarma** ve **imza/kaşe ekleme** gibi meşru kişisel ve ekip içi belge akışları için tasarlanmıştır. Resmi, hukuki veya mali belgelerde tahrifat amacıyla kullanılmamalıdır.
 
 ---
 
@@ -67,18 +69,25 @@ docfix/
 │   ├── tessdata/                # Gömülü çevrimdışı OCR modelleri (eng, tur)
 │   └── vendor/                  # Yerel Tesseract WASM ve PDF.js worker
 ├── src/
+│   ├── i18n/                    # Çift dilli TR / EN arayüz çevirileri
 │   ├── engine/
-│   │   ├── autoScan.ts          # Belge köşe tespiti, perspektif düzeltme ve A4 birleştirme
+│   │   ├── autoScan.ts          # Köşe tespiti, perspektif, adaptif gölge temizleme & A4 sığdırma
+│   │   ├── localEnhance.ts      # 2x metin netleştirme, gürültü temizleme & yerel ONNX doğrulama
+│   │   ├── piiDetector.ts       # Doğrulamalı PII tarayıcı (T.C., IBAN, Luhn, tel, e-posta, plaka)
+│   │   ├── watermark.ts         # Tekrarlı / merkez çapraz güvenlik filigran motoru
+│   │   ├── layers.ts            # Düzenlenebilir nesne katmanları çizici & düzleştirici
+│   │   ├── tableExtractor.ts    # OCR satır/sütun kümeleme -> TSV / CSV / Markdown
+│   │   ├── qrTools.ts           # Çevrimdışı QR/barkod okuma (jsQR + BarcodeDetector) & üretme
 │   │   ├── styleDetector.ts     # Mürekkep/arka plan ayrımı, yazı tipi ve satır analizi
-│   │   ├── inpaint.ts           # Bölge ve fırça maskesi tabanlı inpainting motoru
-│   │   ├── filters.ts           # Filtreler, sansürleme, işaretleme, kaşe ve klon aracı
+│   │   ├── inpaint.ts           # Bölge ve fırça/dörtgen maskesi tabanlı inpainting motoru
+│   │   ├── filters.ts           # Filtreler, kağıttan imza çıkarma, sansür, kaşe ve klon aracı
 │   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR sarmalayıcısı (EN/TR)
-│   │   ├── pdfHandler.ts        # Çok sayfalı PDF içe/dışa aktarma (pdfjs-dist / pdf-lib)
+│   │   ├── pdfHandler.ts        # Şifreli PDF açma, birleştirme/ayırma, alt bilgi & aranabilir PDF
 │   │   ├── textRenderer.ts      # Stil uyumlu metin yerleşimi ve çizimi
-│   │   └── __tests__/           # Çekirdek ve piksel tabanlı motor birim testleri
+│   │   └── __tests__/           # Çekirdek, motor ve v2 özellik birim testleri (27 test)
 │   ├── storage/
-│   │   └── archiveDb.ts         # IndexedDB yerel arşiv ve dosya sistemi yardımcıları
-│   ├── components/              # Canvas editör, kamera, PDF sayfaları, kaşe, dışa aktarma, ayarlar
+│   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
+│   ├── components/              # Tuval editör, katmanlar, toplu işlem, PII, filigran, QR, profiller
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Otomatik güvenlik ve başlık değişmezleri testi
@@ -94,7 +103,7 @@ docfix/
 
 ### Tarayıcıda Kullan (PWA)
 
-Doğrudan **[belgemetin.vercel.app](https://belgemetin.vercel.app)** adresini açın — dilerseniz masaüstü veya mobil cihazınıza PWA olarak yükleyip ilk açılıştan sonra %100 çevrimdışı kullanın.
+Doğrudan **[belgemetin.vercel.app](https://belgemetin.vercel.app)** adresini açın — dilerseniz masaüstü veya mobil cihazınıza PWA olarak yükleyip (**Birlikte Aç → DocFix** desteğiyle) ilk açılıştan sonra %100 çevrimdışı kullanın.
 
 ### Yerel Geliştirme
 
@@ -109,7 +118,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim ve güvenlik testleri
+npm test          # Vitest birim ve güvenlik testleri (27/27)
 npm run build     # Üretim PWA derlemesi
 ```
 

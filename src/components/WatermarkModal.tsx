@@ -312,7 +312,9 @@ export const WatermarkModal: React.FC<WatermarkModalProps> = ({
               </label>
             )}
           </div>
+        </div>
 
+        <div className="shrink-0 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] rounded-b-2xl safe-pb">
           <button
             type="button"
             disabled={busy || !config.text.trim()}

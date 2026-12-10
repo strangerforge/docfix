@@ -9,7 +9,7 @@
 <h1 align="center">DocFix</h1>
 
 <p align="center">
-  <strong>Local-first, offline-capable document cleanup, redaction &amp; annotation PWA.</strong>
+  <strong>Local-first, offline-capable document studio for cleanup, smart PII redaction, watermarks, editable layers, QR &amp; multi-page PDF workflows.</strong>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mode-Offline--First%20PWA-10B981.svg" alt="Offline-First PWA" />
+  <a href="https://github.com/strangerforge/docfix/releases/latest"><img src="https://img.shields.io/github/v/release/strangerforge/docfix?style=flat&color=0EA5E9&label=Release" alt="Latest Release" /></a>&nbsp;<a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mode-Offline--First%20PWA-10B981.svg" alt="Offline-First PWA" />
 </p>
 
 <p align="center">
@@ -28,23 +28,25 @@
 
 ## Overview
 
-**DocFix** is a 100% client-side Progressive Web App built for cleaning up, redacting, annotating, and exporting photographed documents and PDFs—**entirely on your own device and completely offline**.
+**DocFix v2.0** is a 100% client-side Progressive Web App built for cleaning up, redacting, watermarking, annotating, scanning, and exporting photographed documents and PDFs—**entirely on your own device and completely offline**.
 
-It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), pixel-level **inpainting**, **font/style analysis**, **document edge detection & perspective correction**, **privacy redaction**, **signatures & stamps**, and **PDF export** without requiring an account, backend server, or cloud storage.
+It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **smart checksum-verified PII redaction**, **security watermarks**, **non-destructive editable layers**, **adaptive shadow cleaning & 2× on-device super-resolution**, **offline QR/barcode tools**, **structured Excel/CSV table extraction**, **multi-page PDF merge/split/password unlock**, and **batch photo-to-PDF processing**—with zero backend, zero accounts, and zero cloud uploads.
 
 ### Key Capabilities
 
-- **100% Offline-First Core:** All OCR (`eng` + `tur` `traineddata`), image processing, redaction, and PDF export run locally in the browser via WebAssembly and Canvas 2D.
-- **Privacy Redaction & Pattern-Preserving Cleanup:** Redact sensitive regions (blackout, pixelate, blur, whiteout) or remove stray marks/text cleanly with natural or strong canvas inpainting and brush/rectangle selection.
-- **Style-Aware Text Editing:** Automatically estimates foreground ink color, paper tone, font size, alignment, and spacing so corrected drafts stay visually consistent.
-- **Auto-Scan & Image Enhancement:** Document corner detection, perspective warp, shadow removal, B&W/document presets, crop, rotate, flip, and A4 two-page layout.
-- **PDF & Mobile Workflows:** Multi-page PDF import (`pdfjs-dist`), compact/high-quality PDF export (`pdf-lib`), Web Share Target (`sw-share.js`), local IndexedDB archive (`idb`), and optional File System Access folder saving.
+- **100% Offline-First Core & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, and run all OCR (`eng` + `tur`), image enhancement, redaction, and PDF workflows locally via WebAssembly and Canvas 2D.
+- **Smart PII Detection & One-Click Redaction:** Automatically scans OCR regions on-device with checksum validation for **Turkish National ID (T.C. Kimlik No)**, **TR IBAN (Mod-97)**, **payment cards (Luhn)**, phone numbers, emails, and license plates—redact selected items with blackout, pixelate, blur, or whiteout.
+- **Security Watermarks & Editable Canvas Layers:** Add tiled or centered diagonal watermarks (with automatic date), wet signatures extracted from paper photos, rubber stamps, form-fill profile fields, QR codes, and annotations as **movable, resizable, toggleable layers**—or flatten them onto the page anytime.
+- **Adaptive Shadow Cleaning & On-Device Enhancement:** Integral-image illumination normalization eliminates harsh phone shadows and yellow lighting; includes **2× text super-resolution**, **edge-preserving bilateral denoise**, optional local `.onnx` file slot, and **Before/After split comparison slider**.
+- **Complete Multi-Page PDF & Batch Suite:** Open **password-protected PDFs** locally, merge multiple PDFs/photos, **split & export custom page ranges (`1-3, 7`)**, combine front-and-back scans onto A4, add **page number & date footers**, embed invisible searchable OCR text, enforce `< 2 MB` / `< 5 MB` limits, or process up to 30 photos in **Batch Mode**.
+- **Table/OCR Export, QR Tools & OS Integration:** Export OCR to **`.txt`**, **`.md`**, or column-aligned **Excel TSV / `.csv`**; scan or insert **QR codes** offline; use preset crop ratios (**A4, A5, ID Card, 1:1, Receipt**) + **Fit to A4**; **Open With → DocFix** via PWA File Handling (`file_handlers` + `launchQueue`), Android Share Target, `Space+Drag` pan, `Ctrl+Wheel` zoom, and full keyboard shortcuts (`?`).
 
 ---
 
 ## Privacy & Security
 
 - **100% local-only by design:** Documents never leave your browser—all processing runs strictly on your own device.
+- **Automatic EXIF & PDF metadata stripping:** Camera GPS/EXIF data and identifying PDF metadata fields are cleared automatically on export.
 - **Zero backend, zero accounts, zero telemetry:** No sign-up, no analytics, no remote file uploads.
 - **Hardened client & PWA surface:** Strict Content-Security-Policy (`vercel.json`), zero `document.write` / `innerHTML` / `dangerouslySetInnerHTML`, same-origin + MIME + 50 MiB size validation in the Share Target service worker, and automated security regression tests (`tests/security.test.mjs`).
 
@@ -54,7 +56,7 @@ See [SECURITY.md](./SECURITY.md) for vulnerability reporting and security scope.
 
 ## Responsible Use
 
-DocFix is built for legitimate personal and team document workflows—such as **privacy/PII redaction**, **cleaning up scanned notes**, **fixing typos in draft layouts**, **annotating forms**, and **adding signatures or stamps**. Do not use this tool to forge, alter, or falsify official, legal, or financial records.
+DocFix is built for legitimate personal and team document workflows—such as **privacy/PII redaction**, **security watermarking**, **cleaning up scanned notes**, **filling out forms**, **extracting tables**, and **adding signatures or stamps**. Do not use this tool to forge, alter, or falsify official, legal, or financial records.
 
 ---
 
@@ -67,18 +69,25 @@ docfix/
 │   ├── tessdata/                # Bundled offline OCR models (eng, tur) — zero CDN fetch
 │   └── vendor/                  # Self-hosted Tesseract WASM & PDF.js worker
 ├── src/
+│   ├── i18n/                    # Bilingual TR / EN interface translations
 │   ├── engine/
-│   │   ├── autoScan.ts          # Document quad detection, perspective warp & A4 combine
+│   │   ├── autoScan.ts          # Quad detection, perspective warp, adaptive shadow clean & A4 fit
+│   │   ├── localEnhance.ts      # 2x text super-resolution, bilateral denoise & local ONNX verifier
+│   │   ├── piiDetector.ts       # Checksum-verified PII scanner (TCKN, IBAN, Luhn, phone, email, plate)
+│   │   ├── watermark.ts         # Tiled & centered diagonal security watermark engine
+│   │   ├── layers.ts            # Non-destructive editable canvas layers renderer & flattener
+│   │   ├── tableExtractor.ts    # OCR row/column clustering -> TSV / CSV / Markdown export
+│   │   ├── qrTools.ts           # Offline QR/barcode scanner (jsQR + BarcodeDetector) & generator
 │   │   ├── styleDetector.ts     # Ink/background segmentation, font & baseline estimation
-│   │   ├── inpaint.ts           # Patch-based region & brush-mask canvas inpainting
-│   │   ├── filters.ts           # Adjustments, redaction, annotations, stamps & clone tool
+│   │   ├── inpaint.ts           # Patch-based region & brush/rectangle canvas inpainting
+│   │   ├── filters.ts           # Adjustments, wet-signature extraction, redaction, stamps & clone
 │   │   ├── ocr.ts               # Local offline Tesseract.js WASM OCR wrapper (EN/TR)
-│   │   ├── pdfHandler.ts        # Multi-page PDF import (pdfjs-dist) & export (pdf-lib)
+│   │   ├── pdfHandler.ts        # Password PDF unlock, merge/split, footers & searchable PDF export
 │   │   ├── textRenderer.ts      # Style-matched replacement text layout & rendering
-│   │   └── __tests__/           # Core & pixel-level engine unit tests
+│   │   └── __tests__/           # Core, engine & v2 feature unit tests (27 tests)
 │   ├── storage/
-│   │   └── archiveDb.ts         # IndexedDB local archive & File System Access helper
-│   ├── components/              # Canvas editor, camera, PDF pages, stamps, export, settings
+│   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
+│   ├── components/              # Canvas editor, layers, batch, PII, watermark, QR, profiles, camera
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Automated static security & header invariant tests
@@ -94,7 +103,7 @@ docfix/
 
 ### Use Online (PWA)
 
-Open **[belgemetin.vercel.app](https://belgemetin.vercel.app)** in any modern browser—or install it as a desktop/mobile PWA for 100% offline use after the initial load.
+Open **[belgemetin.vercel.app](https://belgemetin.vercel.app)** in any modern browser—or install it as a desktop/mobile PWA (with native **Open With → DocFix** file handling) for 100% offline use after the initial load.
 
 ### Local Development
 
@@ -109,7 +118,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit & security tests
+npm test          # Vitest unit & security tests (27/27)
 npm run build     # Production PWA build
 ```
 
