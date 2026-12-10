@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CameraModal } from '../CameraModal';
+import { autoEnhanceDocumentDataUrl } from '../../engine/autoScan';
 import { shareBlobNative } from '../../storage/archiveDb';
 
 vi.mock('../../engine/autoScan', async (importOriginal) => {
@@ -404,5 +405,29 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
       Object.defineProperty(navigator, 'share', { configurable: true, value: origShare });
       Object.defineProperty(navigator, 'canShare', { configurable: true, value: origCanShare });
     }
+  });
+
+  it('forwards the active scanMode prop (e.g. "bw") to autoEnhanceDocumentDataUrl on capture', async () => {
+    const enhanceMock = vi.mocked(autoEnhanceDocumentDataUrl);
+    enhanceMock.mockClear();
+    const onCapture = vi.fn();
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          scanMode="bw"
+          onClose={vi.fn()}
+          onCapture={onCapture}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Fotoğraf Çek"]')!.click();
+    });
+    expect(enhanceMock).toHaveBeenCalledTimes(1);
+    expect(enhanceMock.mock.calls[0][1]).toEqual({ mode: 'bw' });
+    expect(onCapture).toHaveBeenCalledTimes(1);
   });
 });
