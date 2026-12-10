@@ -248,7 +248,7 @@ export const WordConvertModal: React.FC<WordConvertModalProps> = ({
     const file = new File([blob], `${cleanFileBase}.docx`, { type: DOCX_MIME });
     if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
       try {
-        await navigator.share({ files: [file], title: `${cleanFileBase}.docx` });
+        await navigator.share({ files: [file] });
         return;
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;

@@ -263,8 +263,9 @@ export function triggerBrowserDownload(blob: Blob, fileName: string): void {
 export async function shareBlobNative(
   blob: Blob,
   fileName: string,
-  title: string
+  _title?: string
 ): Promise<'shared' | 'unsupported' | 'cancelled'> {
+  void _title;
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
     return 'unsupported';
   }
@@ -276,11 +277,8 @@ export async function shareBlobNative(
     return 'unsupported';
   }
   try {
-    await navigator.share({
-      title,
-      text: `${title} — DocFix ile düzenlendi`,
-      files: [file]
-    });
+    // Share only the file so apps like WhatsApp do not attach a caption under the photo/document
+    await navigator.share({ files: [file] });
     return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

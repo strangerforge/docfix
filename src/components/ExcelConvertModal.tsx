@@ -278,7 +278,7 @@ export const ExcelConvertModal: React.FC<ExcelConvertModalProps> = ({
     const file = new File([blob], `${cleanFileBase}.xlsx`, { type: XLSX_MIME });
     if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
       try {
-        await navigator.share({ files: [file], title: `${cleanFileBase}.xlsx` });
+        await navigator.share({ files: [file] });
         return;
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;

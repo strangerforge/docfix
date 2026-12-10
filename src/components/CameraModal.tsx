@@ -19,12 +19,34 @@ import {
   FillLightMode
 } from '../engine/autoScan';
 
+const FLASH_MODE_STORAGE_KEY = 'docfix-camera-flash-mode-v1';
+
 const FLASH_OPTIONS: ReadonlyArray<{ id: CameraFlashMode; label: string }> = [
   { id: 'on', label: 'Açık' },
   { id: 'off', label: 'Kapalı' },
   { id: 'auto', label: 'Otomatik' },
   { id: 'torch', label: 'Açık Kal' }
 ];
+
+function loadSavedFlashMode(): CameraFlashMode {
+  try {
+    const raw = localStorage.getItem(FLASH_MODE_STORAGE_KEY);
+    if (raw === 'on' || raw === 'off' || raw === 'auto' || raw === 'torch') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors in private/restricted browsers
+  }
+  return 'off';
+}
+
+function saveFlashMode(mode: CameraFlashMode): void {
+  try {
+    localStorage.setItem(FLASH_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage access errors in private/restricted browsers
+  }
+}
 
 interface CameraModalProps {
   open: boolean;
@@ -206,7 +228,27 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
-          setReady(true);
+          if (cancelled) {
+            stopStreamSafely(stream);
+            return;
+          }
+          // Restore user's last selected flash mode when reopening the rear camera
+          const saved = loadSavedFlashMode();
+          if (facingMode === 'environment' && saved !== 'off') {
+            if (saved === 'torch') {
+              let ok = await setTorchState(true);
+              if (!ok && !cancelled) {
+                await new Promise((r) => window.setTimeout(r, 180));
+                if (!cancelled) ok = await setTorchState(true);
+              }
+              if (!cancelled) setFlashMode(ok ? 'torch' : 'off');
+            } else {
+              const supported = supportedFillLightsRef.current;
+              const needed: FillLightMode = saved === 'on' ? 'flash' : 'auto';
+              setFlashMode(!supported || supported.includes(needed) ? saved : 'off');
+            }
+          }
+          if (!cancelled) setReady(true);
         }
       } catch {
         setError(
@@ -221,6 +263,16 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (document.visibilityState === 'hidden' && torchActiveRef.current) {
         void setTorchState(false);
         setFlashMode('off');
+      } else if (
+        document.visibilityState === 'visible' &&
+        facingMode === 'environment' &&
+        loadSavedFlashMode() === 'torch' &&
+        streamRef.current &&
+        !torchActiveRef.current
+      ) {
+        void setTorchState(true).then((ok) => {
+          if (!cancelled && ok) setFlashMode('torch');
+        });
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -245,9 +297,11 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       const ok = await setTorchState(true);
       if (!ok) {
         setFlashMode('off');
+        saveFlashMode('off');
         showFlashNotice('Bu cihaz veya tarayıcı sürekli flaş modunu desteklemiyor.');
         return;
       }
+      saveFlashMode('torch');
       setFlashMode('torch');
       return;
     }
@@ -265,10 +319,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       const needed: FillLightMode = next === 'on' ? 'flash' : 'auto';
       if (supported && !supported.includes(needed)) {
         setFlashMode('off');
+        saveFlashMode('off');
         showFlashNotice('Bu cihaz seçilen flaş modunu tarayıcıdan desteklemiyor.');
         return;
       }
     }
+    saveFlashMode(next);
     setFlashMode(next);
   };
 

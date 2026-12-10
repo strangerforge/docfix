@@ -228,17 +228,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => onChange({ ...settings, ocrGranularity: 'line' })}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
-                  settings.ocrGranularity === 'line'
-                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                Satır / İfade Bazlı
-              </button>
-              <button
-                type="button"
                 onClick={() => onChange({ ...settings, ocrGranularity: 'word' })}
                 className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
                   settings.ocrGranularity === 'word'
@@ -247,6 +236,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 Tek Tek Kelime Bazlı
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, ocrGranularity: 'line' })}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.ocrGranularity === 'line'
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                Satır / İfade Bazlı
               </button>
             </div>
           </div>

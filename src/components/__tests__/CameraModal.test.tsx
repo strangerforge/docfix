@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CameraModal } from '../CameraModal';
+import { shareBlobNative } from '../../storage/archiveDb';
 
 vi.mock('../../engine/autoScan', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../engine/autoScan')>();
@@ -32,6 +33,7 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
   let origToDataURL: typeof HTMLCanvasElement.prototype.toDataURL;
 
   beforeEach(() => {
+    localStorage.clear();
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -111,6 +113,7 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     await act(async () => {
       root.unmount();
     });
+    localStorage.clear();
     container.remove();
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
@@ -274,5 +277,132 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 
     expect(events).toEqual(['torch:on', 'torch:off']);
+
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(events).toEqual(['torch:on', 'torch:off', 'torch:on']);
+  });
+
+  it('persists the last selected flash mode ("Açık Kal") across close and full remount, while turning LED off on close', async () => {
+    const events = (globalThis as unknown as { __camEvents: string[] }).__camEvents;
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={vi.fn()}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Flaş modu"]')!.click();
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+        .find((el) => el.textContent?.trim() === 'Açık Kal')!
+        .click();
+    });
+    expect(events).toEqual(['torch:on']);
+
+    // Simulate closing the PWA completely (unmount) and reopening it later (fresh root)
+    await act(async () => {
+      root.unmount();
+    });
+    expect(events).toContain('torch:off');
+
+    events.length = 0;
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={vi.fn()}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    expect(events).toEqual(['torch:on']);
+    expect(container.textContent).toContain('Flaş sürekli açık');
+  });
+
+  it('persists non-torch flash mode ("Açık") across reopen and stops restoring once changed to "Kapalı"', async () => {
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={vi.fn()}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Flaş modu"]')!.click();
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+        .find((el) => el.textContent?.trim() === 'Açık')!
+        .click();
+    });
+    await act(async () => {
+      root.unmount();
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={vi.fn()}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Flaş modu"]')!.click();
+    });
+    const onRadio = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+    ).find((el) => el.textContent?.trim() === 'Açık')!;
+    expect(onRadio.getAttribute('aria-checked')).toBe('true');
+
+    // Reset back to "Kapalı"
+    const offRadio = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+    ).find((el) => el.textContent?.trim() === 'Kapalı')!;
+    await act(async () => {
+      offRadio.click();
+    });
+    expect(localStorage.getItem('docfix-camera-flash-mode-v1')).toBe('off');
+  });
+
+  it('shares only the file payload via Web Share API without any title or DocFix caption text', async () => {
+    const shareMock = vi.fn(async () => undefined);
+    const canShareMock = vi.fn(() => true);
+    const origShare = navigator.share;
+    const origCanShare = navigator.canShare;
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: canShareMock });
+    try {
+      const blob = new Blob(['img'], { type: 'image/png' });
+      const res = await shareBlobNative(blob, 'belge.png', 'belge.png');
+      expect(res).toBe('shared');
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      const payload = (shareMock.mock.calls as unknown as Array<[Record<string, unknown>]>)[0][0];
+      expect(Object.keys(payload)).toEqual(['files']);
+      expect(payload.title).toBeUndefined();
+      expect(payload.text).toBeUndefined();
+    } finally {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: origShare });
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: origCanShare });
+    }
   });
 });

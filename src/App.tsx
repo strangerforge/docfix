@@ -198,7 +198,10 @@ function loadSavedSettings(): AppSettings {
           parsed.ocrLanguage === 'tur' || parsed.ocrLanguage === 'eng'
             ? parsed.ocrLanguage
             : 'tur+eng',
-        ocrGranularity: parsed.ocrGranularity === 'word' ? 'word' : 'line',
+        ocrGranularity:
+          parsed.ocrGranularityDefaultV2 === true && parsed.ocrGranularity === 'line'
+            ? 'line'
+            : 'word',
         storageFolderName:
           typeof parsed.storageFolderName === 'string'
             ? parsed.storageFolderName
@@ -214,7 +217,7 @@ function loadSavedSettings(): AppSettings {
     autoScanMode: 'color',
     autoOcrOnLoad: false,
     ocrLanguage: 'tur+eng',
-    ocrGranularity: 'line',
+    ocrGranularity: 'word',
     storageFolderName: null
   };
 }
@@ -456,7 +459,10 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({ ...settings, ocrGranularityDefaultV2: true })
+      );
     } catch {
       // ignore
     }

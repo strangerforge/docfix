@@ -243,7 +243,7 @@ async function prepareImageForOcr(imageDataUrl: string): Promise<string> {
 export function runLocalOcr(
   imageDataUrl: string,
   lang: OcrLanguage,
-  granularity: 'line' | 'word' = 'line',
+  granularity: 'line' | 'word' = 'word',
   onProgress?: (p: OcrProgress) => void
 ): Promise<TextRegion[]> {
   const job = ocrQueue.then(async () => {
