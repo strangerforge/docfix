@@ -325,6 +325,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       // using aspect-ratio-safe, step-aligned sensor bounds, with a bare takePhoto() fallback so
       // strict Camera2 HAL devices never drop straight down to a blurry video frame.
       const videoTrack = streamRef.current?.getVideoTracks()[0];
+      const isSteadyTorch = flashMode === 'torch' || torchActiveRef.current;
       const ImageCaptureCtor = (
         window as unknown as {
           ImageCapture?: new (track: MediaStreamTrack) => {
@@ -333,15 +334,46 @@ export const CameraModal: React.FC<CameraModalProps> = ({
               imageHeight?: { min?: number; max?: number; step?: number };
               fillLightMode?: FillLightMode[];
             }>;
+            grabFrame?: () => Promise<ImageBitmap>;
             takePhoto: (settings?: Record<string, unknown>) => Promise<Blob>;
           };
         }
       ).ImageCapture;
 
-      if (videoTrack && ImageCaptureCtor) {
+      if (isSteadyTorch) {
+        // Never invoke ImageCapture.takePhoto() while continuous torch ("Açık Kal") is active:
+        // mobile Camera2 HAL triggers AE precapture / strobe flash on TEMPLATE_STILL_CAPTURE.
+        // Capture directly from the steady torch-lit live stream via grabFrame() (or <video> PNG).
+        if (videoTrack && ImageCaptureCtor) {
+          try {
+            const capturer = new ImageCaptureCtor(videoTrack);
+            if (capturer.grabFrame) {
+              const frame = await capturer.grabFrame();
+              try {
+                const videoArea = (video.videoWidth || 0) * (video.videoHeight || 0);
+                if (frame.width > 0 && frame.height > 0 && frame.width * frame.height >= videoArea) {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = frame.width;
+                  canvas.height = frame.height;
+                  const ctx = canvas.getContext('2d');
+                  if (ctx) {
+                    ctx.drawImage(frame, 0, 0, frame.width, frame.height);
+                    dataUrl = canvas.toDataURL('image/png');
+                  }
+                }
+              } finally {
+                frame.close?.();
+              }
+            }
+          } catch {
+            // Fall back cleanly to the live <video> frame below without triggering strobe
+          }
+        }
+      } else if (videoTrack && ImageCaptureCtor) {
         try {
           const capturer = new ImageCaptureCtor(videoTrack);
           let photoSettings: Record<string, unknown> | undefined;
+          let flashOnlySettings: Record<string, unknown> | undefined;
           if (capturer.getPhotoCapabilities) {
             try {
               const caps = await capturer.getPhotoCapabilities();
@@ -353,24 +385,34 @@ export const CameraModal: React.FC<CameraModalProps> = ({
                 flashMode,
                 caps?.fillLightMode
               );
+              flashOnlySettings = buildTakePhotoOptions(undefined, flashMode, caps?.fillLightMode);
             } catch {
               // Use default still-photo settings if capabilities query is unsupported
             }
           }
-          if (!photoSettings) {
-            photoSettings = buildTakePhotoOptions(
+          if (!flashOnlySettings) {
+            flashOnlySettings = buildTakePhotoOptions(
               undefined,
               flashMode,
               supportedFillLightsRef.current ?? undefined
             );
+          }
+          if (!photoSettings) {
+            photoSettings = flashOnlySettings;
           }
           let photoBlob: Blob | null = null;
           if (photoSettings) {
             try {
               photoBlob = await capturer.takePhoto(photoSettings);
             } catch {
-              // Retry without explicit constraints if device rejects negotiated width/height
-              photoBlob = await capturer.takePhoto();
+              // Retry without width/height while keeping fillLightMode so "Kapalı" cannot auto-flash
+              try {
+                photoBlob = flashOnlySettings
+                  ? await capturer.takePhoto(flashOnlySettings)
+                  : await capturer.takePhoto();
+              } catch {
+                photoBlob = await capturer.takePhoto();
+              }
             }
           } else {
             photoBlob = await capturer.takePhoto();

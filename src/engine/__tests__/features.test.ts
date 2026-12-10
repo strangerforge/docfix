@@ -799,11 +799,12 @@ describe('DocFix v2 feature engines', () => {
     expect((safe50!.imageWidth - 640) % 16).toBe(0);
     expect((safe50!.imageHeight - 480) % 16).toBe(0);
 
-    // 4. buildTakePhotoOptions maps single-shot flash modes and leaves fillLightMode unset in torch mode
+    // 4. buildTakePhotoOptions maps flash modes explicitly and forces 'off' in torch mode
     const supported = ['off', 'auto', 'flash'] as const;
     expect(buildTakePhotoOptions(safe50, 'torch', supported)).toEqual({
       imageWidth: 4096,
-      imageHeight: 3072
+      imageHeight: 3072,
+      fillLightMode: 'off'
     });
     expect(buildTakePhotoOptions(safe50, 'on', supported)).toEqual({
       imageWidth: 4096,

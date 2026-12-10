@@ -3095,9 +3095,9 @@ export type CameraFlashMode = 'on' | 'off' | 'auto' | 'torch';
 export type FillLightMode = 'auto' | 'off' | 'flash';
 
 /**
- * Merges the selected flash mode into `ImageCapture.takePhoto` options while preserving
- * continuous hardware torch illumination (omitting `fillLightMode` when `flashMode === 'torch'`
- * prevents Android Camera2 devices from flickering or turning off the LED right before shutter).
+ * Merges the selected flash mode into `ImageCapture.takePhoto` options.
+ * Maps `'torch'` and `'off'` to `'off'` so Camera2 HAL never falls back to its default
+ * auto-flash strobe when `fillLightMode` is left undefined.
  */
 export function buildTakePhotoOptions(
   baseSettings: { imageWidth: number; imageHeight: number } | undefined,
@@ -3105,8 +3105,9 @@ export function buildTakePhotoOptions(
   supportedFillLightModes?: readonly FillLightMode[]
 ): Record<string, unknown> | undefined {
   const out: Record<string, unknown> = baseSettings ? { ...baseSettings } : {};
-  if (flashMode !== 'torch' && supportedFillLightModes && supportedFillLightModes.length > 0) {
-    const mapped: FillLightMode = flashMode === 'on' ? 'flash' : flashMode;
+  if (supportedFillLightModes && supportedFillLightModes.length > 0) {
+    const mapped: FillLightMode =
+      flashMode === 'on' ? 'flash' : flashMode === 'torch' ? 'off' : flashMode;
     if (supportedFillLightModes.includes(mapped)) {
       out.fillLightMode = mapped;
     }

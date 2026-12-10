@@ -23,9 +23,13 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
   let applyConstraintsMock: ReturnType<typeof vi.fn>;
   let stopMock: ReturnType<typeof vi.fn>;
   let takePhotoMock: ReturnType<typeof vi.fn<(settings?: Record<string, unknown>) => Promise<Blob>>>;
+  let grabFrameMock: ReturnType<typeof vi.fn<() => Promise<ImageBitmap>>>;
+  let closeFrameMock: ReturnType<typeof vi.fn>;
   let origMediaDevices: MediaDevices | undefined;
   let origImageCapture: unknown;
   let origPlay: typeof HTMLMediaElement.prototype.play;
+  let origGetContext: typeof HTMLCanvasElement.prototype.getContext;
+  let origToDataURL: typeof HTMLCanvasElement.prototype.toDataURL;
 
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -67,6 +71,15 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
       events.push('takePhoto');
       return new Blob(['fake-png'], { type: 'image/png' });
     });
+    closeFrameMock = vi.fn();
+    grabFrameMock = vi.fn(async () => {
+      events.push('grabFrame');
+      return {
+        width: 1920,
+        height: 1440,
+        close: closeFrameMock
+      } as unknown as ImageBitmap;
+    });
     origImageCapture = (window as unknown as { ImageCapture?: unknown }).ImageCapture;
     (window as unknown as { ImageCapture: unknown }).ImageCapture = class {
       async getPhotoCapabilities() {
@@ -76,6 +89,9 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
           fillLightMode: ['off', 'auto', 'flash']
         };
       }
+      grabFrame() {
+        return grabFrameMock();
+      }
       takePhoto(settings?: Record<string, unknown>) {
         return takePhotoMock(settings);
       }
@@ -83,6 +99,12 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
 
     origPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = vi.fn(async () => undefined);
+    origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () => ({ drawImage: vi.fn() }) as unknown as CanvasRenderingContext2D
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = vi.fn(() => 'data:image/png;base64,ZmFrZQ==');
   });
 
   afterEach(async () => {
@@ -96,9 +118,11 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     });
     (window as unknown as { ImageCapture?: unknown }).ImageCapture = origImageCapture;
     HTMLMediaElement.prototype.play = origPlay;
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    HTMLCanvasElement.prototype.toDataURL = origToDataURL;
   });
 
-  it('enables continuous torch via "Açık Kal" and automatically turns it off right after capturing', async () => {
+  it('captures a steady frame via grabFrame() without invoking takePhoto() strobe in "Açık Kal" mode, then turns torch off', async () => {
     const events = (globalThis as unknown as { __camEvents: string[] }).__camEvents;
     const onCapture = vi.fn(() => {
       events.push('onCapture');
@@ -144,9 +168,44 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(takePhotoMock).toHaveBeenCalledWith({ imageWidth: 4000, imageHeight: 2992 });
+    expect(grabFrameMock).toHaveBeenCalledTimes(1);
+    expect(closeFrameMock).toHaveBeenCalledTimes(1);
+    expect(takePhotoMock).not.toHaveBeenCalled();
     expect(onCapture).toHaveBeenCalledTimes(1);
-    expect(events).toEqual(['torch:on', 'takePhoto', 'torch:off', 'onCapture']);
+    expect(events).toEqual(['torch:on', 'grabFrame', 'torch:off', 'onCapture']);
+  });
+
+  it('preserves fillLightMode: "off" on normal non-torch takePhoto captures and retries', async () => {
+    takePhotoMock
+      .mockRejectedValueOnce(new Error('Unsupported dimensions'))
+      .mockResolvedValueOnce(new Blob(['fake-png'], { type: 'image/png' }));
+    const onCapture = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={onCapture}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+
+    const snapBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Fotoğraf Çek"]')!;
+    await act(async () => {
+      snapBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(takePhotoMock).toHaveBeenNthCalledWith(1, {
+      imageWidth: 4000,
+      imageHeight: 2992,
+      fillLightMode: 'off'
+    });
+    expect(takePhotoMock).toHaveBeenNthCalledWith(2, { fillLightMode: 'off' });
+    expect(onCapture).toHaveBeenCalledTimes(1);
   });
 
   it('shows a graceful notice when continuous torch is unsupported and resets to off', async () => {
