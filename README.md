@@ -9,7 +9,7 @@
 <h1 align="center">DocFix</h1>
 
 <p align="center">
-  <strong>Local-first, offline-capable document studio for cleanup, smart PII redaction, watermarks, editable layers, QR &amp; multi-page PDF workflows.</strong>
+  <strong>Local-first, offline-capable document studio for cleanup, Word (.docx) &amp; Excel (.xlsx) conversion, smart PII redaction, watermarks, editable layers &amp; multi-page PDF workflows.</strong>
 </p>
 
 <p align="center">
@@ -28,18 +28,22 @@
 
 ## Overview
 
-**DocFix v2.0** is a 100% client-side Progressive Web App built for cleaning up, redacting, watermarking, annotating, scanning, and exporting photographed documents and PDFs—**entirely on your own device and completely offline**.
+**DocFix v2.1** is a 100% client-side Progressive Web App built for cleaning up, redacting, watermarking, annotating, scanning, and converting photographed documents and PDFs to **editable Word (`.docx`) & Excel (`.xlsx`)**—**entirely on your own device and completely offline**.
 
-It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **smart checksum-verified PII redaction**, **security watermarks**, **non-destructive editable layers**, **adaptive shadow cleaning & 2× on-device super-resolution**, **offline QR/barcode tools**, **structured Excel/CSV table extraction**, **multi-page PDF merge/split/password unlock**, and **batch photo-to-PDF processing**—with zero backend, zero accounts, and zero cloud uploads.
+It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **offline Word (`.docx`) & Excel (`.xlsx`) document converters** with visual grid-line table alignment, **smart checksum-verified PII redaction**, **security watermarks**, **non-destructive editable layers**, **adaptive shadow cleaning & 2× on-device super-resolution**, **offline QR/barcode tools**, **multi-page PDF merge/split/password unlock**, and **batch photo-to-PDF processing**—with zero backend, zero accounts, and zero cloud uploads.
 
 ### Key Capabilities
+
+- **Convert Images & PDFs to Word (`.docx`) & Excel (`.xlsx`) Offline:** Convert single photos or multi-page PDFs into editable documents with zero external services:
+  - **Excel Converter (`.xlsx` / TSV / `.csv`):** Visual horizontal/vertical border detection + whitespace gutter alignment accurately preserves rows, columns, wrapped multi-line cells, and right-aligned numbers in both Line and Word OCR modes; switch between **Tables Only** and **All Contents**, edit cells inline in an `A/B/C` spreadsheet grid with **Undo/Redo**, add/delete rows & columns, and export multi-sheet `.xlsx` workbooks.
+  - **Word Converter (`.docx`):** CamScanner-style A4 white page preview (`1/N`) with **Tap-to-Edit** headings, aligned paragraphs, bordered editable tables, live character counter, **Undo/Redo**, **Recognize Tables** ON/OFF toggle, rich HTML copy, and native multi-page `.docx` export.
 
 - **100% Offline-First Core & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, and run all OCR (`eng` + `tur`), image enhancement, redaction, and PDF workflows locally via WebAssembly and Canvas 2D.
 - **Smart PII Detection & One-Click Redaction:** Automatically scans OCR regions on-device with checksum validation for **Turkish National ID (T.C. Kimlik No)**, **TR IBAN (Mod-97)**, **payment cards (Luhn)**, phone numbers, emails, and license plates—redact selected items with blackout, pixelate, blur, or whiteout.
 - **Security Watermarks & Editable Canvas Layers:** Add tiled or centered diagonal watermarks (with automatic date), wet signatures extracted from paper photos, rubber stamps, form-fill profile fields, QR codes, and annotations as **movable, resizable, toggleable layers**—or flatten them onto the page anytime.
 - **Adaptive Shadow Cleaning & On-Device Enhancement:** Integral-image illumination normalization eliminates harsh phone shadows and yellow lighting; includes **2× text super-resolution**, **edge-preserving bilateral denoise**, optional local `.onnx` file slot, and **Before/After split comparison slider**.
 - **Complete Multi-Page PDF & Batch Suite:** Open **password-protected PDFs** locally, merge multiple PDFs/photos, **split & export custom page ranges (`1-3, 7`)**, combine front-and-back scans onto A4, add **page number & date footers**, embed invisible searchable OCR text, enforce `< 2 MB` / `< 5 MB` limits, or process up to 30 photos in **Batch Mode**.
-- **Table/OCR Export, QR Tools & OS Integration:** Export OCR to **`.txt`**, **`.md`**, or column-aligned **Excel TSV / `.csv`**; scan or insert **QR codes** offline; use preset crop ratios (**A4, A5, ID Card, 1:1, Receipt**) + **Fit to A4**; **Open With → DocFix** via PWA File Handling (`file_handlers` + `launchQueue`), Android Share Target, `Space+Drag` pan, `Ctrl+Wheel` zoom, and full keyboard shortcuts (`?`).
+- **Text Export, QR Tools & OS Integration:** Export OCR to **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`**, or Excel-ready **TSV / `.csv`**; scan or insert **QR codes** offline; use preset crop ratios (**A4, A5, ID Card, 1:1, Receipt**) + **Fit to A4**; **Open With → DocFix** via PWA File Handling (`file_handlers` + `launchQueue`), Android Share Target, `Space+Drag` pan, `Ctrl+Wheel` zoom, and full keyboard shortcuts (`?`).
 
 ---
 
@@ -76,7 +80,10 @@ docfix/
 │   │   ├── piiDetector.ts       # Checksum-verified PII scanner (TCKN, IBAN, Luhn, phone, email, plate)
 │   │   ├── watermark.ts         # Tiled & centered diagonal security watermark engine
 │   │   ├── layers.ts            # Non-destructive editable canvas layers renderer & flattener
-│   │   ├── tableExtractor.ts    # OCR row/column clustering -> TSV / CSV / Markdown export
+│   │   ├── tableExtractor.ts    # Visual grid + gutter table alignment -> Tables Only / All / TSV / CSV
+│   │   ├── ooxmlZip.ts          # Zero-dependency offline PKZIP / CRC-32 OOXML archive builder
+│   │   ├── xlsxExport.ts        # Native multi-sheet Excel (.xlsx) workbook generator
+│   │   ├── wordExport.ts        # Structured Word (.docx) layout extractor (headings, tables, totals)
 │   │   ├── qrTools.ts           # Offline QR/barcode scanner (jsQR + BarcodeDetector) & generator
 │   │   ├── styleDetector.ts     # Ink/background segmentation, font & baseline estimation
 │   │   ├── inpaint.ts           # Patch-based region & brush/rectangle canvas inpainting
@@ -84,10 +91,10 @@ docfix/
 │   │   ├── ocr.ts               # Local offline Tesseract.js WASM OCR wrapper (EN/TR)
 │   │   ├── pdfHandler.ts        # Password PDF unlock, merge/split, footers & searchable PDF export
 │   │   ├── textRenderer.ts      # Style-matched replacement text layout & rendering
-│   │   └── __tests__/           # Core, engine & v2 feature unit tests (27 tests)
+│   │   └── __tests__/           # Core, engine, table, XLSX & DOCX unit tests (32 tests)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
-│   ├── components/              # Canvas editor, layers, batch, PII, watermark, QR, profiles, camera
+│   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Automated static security & header invariant tests
@@ -118,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit & security tests (27/27)
+npm test          # Vitest unit & security tests (32/32)
 npm run build     # Production PWA build
 ```
 

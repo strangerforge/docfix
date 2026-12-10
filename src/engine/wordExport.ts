@@ -384,10 +384,10 @@ export function wordPagesToHtml(pages: WordPageDoc[]): string {
   const parts = pages.map((p) =>
     p.blocks
       .map((b) => {
-        if (b.kind === 'heading') {
-          return `<h2 style="text-align:${b.align};font-weight:700;margin:0 0 10px 0;">${escapeXml(b.text)}</h2>`;
-        }
-        if (b.kind === 'paragraph') {
+        if (b.kind !== 'table') {
+          if (b.kind === 'heading') {
+            return `<h2 style="text-align:${b.align};font-weight:700;margin:0 0 10px 0;">${escapeXml(b.text)}</h2>`;
+          }
           return `<p style="text-align:${b.align};margin:6px 0;">${escapeXml(b.text)}</p>`;
         }
         const trs = b.rows

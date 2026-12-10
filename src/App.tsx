@@ -3502,7 +3502,10 @@ export default function App() {
               <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    pendingConvertTargetRef.current = null;
+                    fileInputRef.current?.click();
+                  }}
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] font-semibold text-sm hover:bg-[var(--btn-primary-hover)] active:scale-[0.99] transition shadow-sm"
                 >
                   <ImagePlus className="w-4 h-4" />
@@ -3520,7 +3523,10 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => pdfInputRef.current?.click()}
+                  onClick={() => {
+                    pendingConvertTargetRef.current = null;
+                    pdfInputRef.current?.click();
+                  }}
                   className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-transparent hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] font-medium text-sm transition"
                 >
                   <FileText className="w-4 h-4 text-[var(--ink-muted)]" />

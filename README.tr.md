@@ -9,7 +9,7 @@
 <h1 align="center">DocFix</h1>
 
 <p align="center">
-  <strong>Yerel-öncelikli, çevrimdışı belge stüdyosu — temizleme, akıllı PII sansürleme, filigran, düzenlenebilir katmanlar, QR ve çok sayfalı PDF araçları.</strong>
+  <strong>Yerel-öncelikli, çevrimdışı belge stüdyosu — Word (.docx) &amp; Excel (.xlsx) dönüştürme, temizleme, akıllı PII sansürleme, filigran, katmanlar ve çok sayfalı PDF araçları.</strong>
 </p>
 
 <p align="center">
@@ -28,18 +28,22 @@
 
 ## Genel Bakış
 
-**DocFix v2.0**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, hassas kişisel verileri sansürlemek, filigran eklemek, form doldurmak ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
+**DocFix v2.1**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, **düzenlenebilir Word (`.docx`) ve Excel (`.xlsx`) belgelerine dönüştürmek**, hassas kişisel verileri sansürlemek, filigran eklemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
 
-Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), **algoritma doğrulamalı PII tarama**, **güvenlik filigranı**, **düzenlenebilir nesne katmanları**, **adaptif gölge temizleme & 2× netleştirme**, **çevrimdışı QR/barkod araçları**, **Excel/CSV tablo çıkarma**, **PDF birleştirme/ayırma/şifreli PDF açma** ve **toplu işlem** özelliklerini tek çatı altında sunar.
+Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), **çevrimdışı Word (`.docx`) & Excel (`.xlsx`) dönüştürücüleri**, görsel tablo çizgisi algılamalı satır/sütun hizalama, **algoritma doğrulamalı PII tarama**, **güvenlik filigranı**, **düzenlenebilir nesne katmanları**, **adaptif gölge temizleme & 2× netleştirme**, **çevrimdışı QR/barkod araçları**, **PDF birleştirme/ayırma/şifreli PDF açma** ve **toplu işlem** özelliklerini tek çatı altında sunar.
 
 ### Öne Çıkan Özellikler
+
+- **Fotoğraf ve PDF'lerden Çevrimdışı Word (`.docx`) & Excel (`.xlsx`) Dönüştürme:** Tekil fotoğrafları veya çok sayfalı PDF'leri doğrudan cihaz içinde düzenlenebilir Office belgelerine dönüştürün:
+  - **Excel'e Dönüştür (`.xlsx` / TSV / `.csv`):** Görsel yatay/dikey tablo çizgisi algılama ve boşluk projeksiyonu ile hem Satır hem Kelime OCR modlarında çok satırlı hücreleri ve sağa yaslı rakamları doğru hizalar; **Yalnızca tablolar / Tüm içerikler** seçimi, `A/B/C` sütunlu doğrudan düzenlenebilir ızgara, **Geri Al / İleri Al**, satır/sütun ekleme-silme ve çok sayfalı `.xlsx` dışa aktarma sunar.
+  - **Word'e Dönüştür (`.docx`):** A4 beyaz sayfa önizlemesi (`1/N`), **dokunarak doğrudan metin ve tablo düzenleme**, canlı karakter sayacı, **Geri Al / İleri Al**, **Tablo Tanı (Açık/Kapalı)**, zengin HTML kopyalama ve çok sayfalı gerçek `.docx` dışa aktarma sağlar.
 
 - **%100 Çevrimdışı Çekirdek, TR / EN Dil & Açık / Koyu Tema:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, ofis için Açık veya Koyu modu seçin; tüm OCR (`eng` + `tur`), görüntü işleme ve PDF adımları tarayıcıda yerel çalışır.
 - **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** OCR çıktısında **T.C. Kimlik No (algoritma doğrulamalı)**, **TR IBAN (Mod-97)**, **kredi kartı (Luhn)**, telefon, e-posta ve araç plakalarını otomatik bulur; seçilenleri karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
 - **Filigran & Düzenlenebilir Nesne Katmanları:** Tarihli çapraz güvenlik filigranları, **kağıttan çekilip şeffaf çıkarılmış ıslak imzalar**, hazır kaşeler, **hızlı form doldurma profilleri**, QR kodları ve işaretlemeler dışa aktarılana kadar **taşınabilir, boyutlandırılabilir ve gizlenebilir katmanlar** olarak yönetilir.
 - **Adaptif Gölge Temizleme & Cihaz İçi Netleştirme:** İntegral görüntü tabanlı lokal aydınlatma düzeltmesi sarı ışık ve telefon gölgelerini berrak beyaza çevirir; **2× metin süper-çözünürlük**, **gürültü temizleme**, opsiyonel yerel `.onnx` dosya yuvası ve **Öncesi / Sonrası kaydırma perdesi** içerir.
 - **Eksiksiz PDF & Toplu İşlem Akışı:** **Şifreli PDF'leri** yerelde açın, birden fazla PDF/fotoğrafı birleştirin, **sayfa aralığı (`1-3, 7`) ile ayrı PDF ayırın**, ön-arka A4 birleştirin, **sayfa numarası ve tarih alt bilgisi** ekleyin, `< 2 MB` / `< 5 MB` boyut hedefi seçin veya **Toplu İşlem** ile 30 fotoğrafı tek seferde tarayıp PDF yapın.
-- **Tablo / CSV, QR Araçları & İşletim Sistemi Entegrasyonu:** OCR metinlerini **`.txt`**, **`.md`** veya Excel uyumlu **TSV / `.csv`** tablo olarak dışa aktarın; belgedeki QR/barkodları yerelde okuyun, gizleyin veya yeni QR ekleyin; **A4 / A5 / Kimlik / 1:1 / Fiş** şablonlarıyla kırpın ve **A4'e Sığdır** kullanın; **Windows / macOS "Birlikte Aç → DocFix"** (`file_handlers`), **Seri Çok Sayfalı Kamera Tarama**, `Space+Sürükle` pan, `Ctrl+Tekerlek` zoom ve kısayol kılavuzu (`?`) ile hız kazanın.
+- **Metin / Office Dışa Aktarma, QR Araçları & İşletim Sistemi Entegrasyonu:** OCR metinlerini **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`** veya Excel uyumlu **TSV / `.csv`** olarak dışa aktarın; belgedeki QR/barkodları yerelde okuyun, gizleyin veya yeni QR ekleyin; **A4 / A5 / Kimlik / 1:1 / Fiş** şablonlarıyla kırpın ve **A4'e Sığdır** kullanın; **Windows / macOS "Birlikte Aç → DocFix"** (`file_handlers`), **Seri Çok Sayfalı Kamera Tarama**, `Space+Sürükle` pan, `Ctrl+Tekerlek` zoom ve kısayol kılavuzu (`?`) ile hız kazanın.
 
 ---
 
@@ -76,7 +80,10 @@ docfix/
 │   │   ├── piiDetector.ts       # Doğrulamalı PII tarayıcı (T.C., IBAN, Luhn, tel, e-posta, plaka)
 │   │   ├── watermark.ts         # Tekrarlı / merkez çapraz güvenlik filigran motoru
 │   │   ├── layers.ts            # Düzenlenebilir nesne katmanları çizici & düzleştirici
-│   │   ├── tableExtractor.ts    # OCR satır/sütun kümeleme -> TSV / CSV / Markdown
+│   │   ├── tableExtractor.ts    # Görsel ızgara + boşluk hizalamalı tablo motoru -> TSV / CSV / Modlar
+│   │   ├── ooxmlZip.ts          # Sıfır bağımlılıklı çevrimdışı PKZIP / CRC-32 OOXML arşivleyici
+│   │   ├── xlsxExport.ts        # Çok sayfalı gerçek Excel (.xlsx) çalışma kitabı oluşturucu
+│   │   ├── wordExport.ts        # Başlık, paragraf ve tablolu gerçek Word (.docx) oluşturucu
 │   │   ├── qrTools.ts           # Çevrimdışı QR/barkod okuma (jsQR + BarcodeDetector) & üretme
 │   │   ├── styleDetector.ts     # Mürekkep/arka plan ayrımı, yazı tipi ve satır analizi
 │   │   ├── inpaint.ts           # Bölge ve fırça/dörtgen maskesi tabanlı inpainting motoru
@@ -84,10 +91,10 @@ docfix/
 │   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR sarmalayıcısı (EN/TR)
 │   │   ├── pdfHandler.ts        # Şifreli PDF açma, birleştirme/ayırma, alt bilgi & aranabilir PDF
 │   │   ├── textRenderer.ts      # Stil uyumlu metin yerleşimi ve çizimi
-│   │   └── __tests__/           # Çekirdek, motor ve v2 özellik birim testleri (27 test)
+│   │   └── __tests__/           # Çekirdek, motor, tablo, XLSX & DOCX birim testleri (32 test)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
-│   ├── components/              # Tuval editör, katmanlar, toplu işlem, PII, filigran, QR, profiller
+│   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Otomatik güvenlik ve başlık değişmezleri testi
@@ -118,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim ve güvenlik testleri (27/27)
+npm test          # Vitest birim ve güvenlik testleri (32/32)
 npm run build     # Üretim PWA derlemesi
 ```
 

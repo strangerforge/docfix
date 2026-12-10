@@ -14,6 +14,13 @@ import {
   tableToCsv,
   tableToTsv
 } from '../tableExtractor';
+import { buildXlsxBytes, colIndexToLetter } from '../xlsxExport';
+import {
+  buildDocxBytes,
+  countWordCharacters,
+  extractWordPage,
+  wordPagesToHtml
+} from '../wordExport';
 import { DEFAULT_WATERMARK, formatWatermarkLabel } from '../watermark';
 import { TRANSLATIONS } from '../../i18n/translations';
 import { generateQrDataUrl } from '../qrTools';
@@ -279,5 +286,123 @@ describe('DocFix v2 feature engines', () => {
     const qr = await generateQrDataUrl('https://belgemetin.vercel.app');
     expect(qr.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
     expect(qr.width).toBe(360);
+  });
+
+  it('separates tables-only vs all contents for Excel and builds structured Word layouts with headings, tables & totals', () => {
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 800,
+      height: 600,
+      regions: [
+        { id: 'title', text: 'ZEKİ TİTİZ MASRAFLAR-10.12.2026', bbox: { x: 200, y: 40, width: 400, height: 26 }, confidence: 98, source: 'ocr' },
+        { id: 'h1', text: 'TARIH', bbox: { x: 80, y: 110, width: 70, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'h2', text: 'ACIKLAMA', bbox: { x: 240, y: 110, width: 120, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'h3', text: 'TUTAR', bbox: { x: 600, y: 110, width: 80, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r1a', text: '5.12.2026', bbox: { x: 80, y: 150, width: 90, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r1b', text: 'ÇINAR ECZANESİ İLAÇ', bbox: { x: 240, y: 150, width: 220, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r1c', text: '₺1.399,00', bbox: { x: 600, y: 150, width: 95, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r2a', text: '5.12.2026', bbox: { x: 80, y: 190, width: 90, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r2b', text: 'SKODA OTO YIKAMA', bbox: { x: 240, y: 190, width: 200, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'r2c', text: '₺700,00', bbox: { x: 600, y: 190, width: 85, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'tot', text: 'TOPLAM ₺2.099,00', bbox: { x: 560, y: 260, width: 160, height: 18 }, confidence: 98, source: 'ocr' }
+      ]
+    };
+
+    const tablesOnly = extractTableFromPage(page, undefined, 'tables-only');
+    expect(tablesOnly.rows).toEqual([
+      ['TARIH', 'ACIKLAMA', 'TUTAR'],
+      ['5.12.2026', 'ÇINAR ECZANESİ İLAÇ', '₺1.399,00'],
+      ['5.12.2026', 'SKODA OTO YIKAMA', '₺700,00']
+    ]);
+
+    const allContents = extractTableFromPage(page, undefined, 'all');
+    expect(allContents.rows.length).toBe(5);
+
+    const wordDoc = extractWordPage(page, undefined, true);
+    expect(wordDoc.blocks.length).toBe(3);
+    expect(wordDoc.blocks[0]).toMatchObject({
+      kind: 'heading',
+      align: 'center',
+      text: 'ZEKİ TİTİZ MASRAFLAR-10.12.2026'
+    });
+    expect(wordDoc.blocks[1]).toMatchObject({
+      kind: 'table',
+      rows: [
+        ['TARIH', 'ACIKLAMA', 'TUTAR'],
+        ['5.12.2026', 'ÇINAR ECZANESİ İLAÇ', '₺1.399,00'],
+        ['5.12.2026', 'SKODA OTO YIKAMA', '₺700,00']
+      ]
+    });
+    expect(wordDoc.blocks[2]).toMatchObject({
+      kind: 'paragraph',
+      align: 'right',
+      text: 'TOPLAM ₺2.099,00'
+    });
+    expect(countWordCharacters([wordDoc])).toBeGreaterThan(80);
+    expect(wordPagesToHtml([wordDoc])).toContain('<table');
+
+    const plainWord = extractWordPage(page, undefined, false);
+    expect(plainWord.blocks.some((b) => b.kind === 'table')).toBe(false);
+  });
+
+  it('builds valid offline .xlsx and .docx OOXML ZIP archives with multi-page PDF support', () => {
+    expect(colIndexToLetter(0)).toBe('A');
+    expect(colIndexToLetter(25)).toBe('Z');
+    expect(colIndexToLetter(26)).toBe('AA');
+
+    const xlsxBytes = buildXlsxBytes([
+      {
+        name: 'Sayfa 1',
+        rows: [
+          ['Adım', 'İşlem & Detay', 'Kim yapar'],
+          ['1', 'NetGSM <Abone>', 'Şube']
+        ]
+      },
+      {
+        name: 'Sayfa 2',
+        rows: [['Özet', '₺4.496,45']]
+      }
+    ]);
+    // Verify PKZIP local file header (PK\x03\x04) & EOCD (PK\x05\x06)
+    expect(xlsxBytes[0]).toBe(0x50);
+    expect(xlsxBytes[1]).toBe(0x4b);
+    expect(xlsxBytes[2]).toBe(0x03);
+    expect(xlsxBytes[3]).toBe(0x04);
+    const xlsxText = new TextDecoder().decode(xlsxBytes);
+    expect(xlsxText).toContain('xl/worksheets/sheet1.xml');
+    expect(xlsxText).toContain('xl/worksheets/sheet2.xml');
+    expect(xlsxText).toContain('İşlem &amp; Detay');
+    expect(xlsxText).toContain('NetGSM &lt;Abone&gt;');
+
+    const docxBytes = buildDocxBytes([
+      {
+        pageIndex: 0,
+        blocks: [
+          { id: 'h1', kind: 'heading', text: 'ZEKİ TİTİZ MASRAFLAR', align: 'center' },
+          {
+            id: 't1',
+            kind: 'table',
+            rows: [
+              ['TARIH', 'TUTAR'],
+              ['5.12.2026', '₺1.399,00']
+            ]
+          }
+        ]
+      },
+      {
+        pageIndex: 1,
+        blocks: [{ id: 'p2', kind: 'paragraph', text: 'İkinci sayfa <not>', align: 'left' }]
+      }
+    ]);
+    expect(docxBytes[0]).toBe(0x50);
+    expect(docxBytes[1]).toBe(0x4b);
+    const docxText = new TextDecoder().decode(docxBytes);
+    expect(docxText).toContain('word/document.xml');
+    expect(docxText).toContain('<w:tbl>');
+    expect(docxText).toContain('<w:br w:type="page"/>');
+    expect(docxText).toContain('ZEKİ TİTİZ MASRAFLAR');
+    expect(docxText).toContain('İkinci sayfa &lt;not&gt;');
   });
 });
