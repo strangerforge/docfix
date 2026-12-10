@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -14,7 +14,9 @@ import { DocumentPage, TextRegion, UiLanguage } from '../types';
 import { triggerBrowserDownload } from '../storage/archiveDb';
 import {
   buildOrderedPageText,
+  ExtractedTable,
   extractTableFromPage,
+  extractTableFromPageAsync,
   pagesToMarkdown,
   tableToCsv,
   tableToTsv
@@ -56,7 +58,6 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
   const [scope, setScope] = useState<'page' | 'all'>('page');
   const [copied, setCopied] = useState(false);
   const [copiedTsv, setCopiedTsv] = useState(false);
-  const copyAreaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activePage = pages[activePageIndex];
 
@@ -93,10 +94,25 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
       .join('\n\n');
   }, [activePage, pages, scope, isEn]);
 
-  const extractedTable = useMemo(
+  const syncTable = useMemo(
     () => (activePage ? extractTableFromPage(activePage) : { rows: [], columnCount: 0 }),
     [activePage]
   );
+  const [refinedTable, setRefinedTable] = useState<ExtractedTable | null>(null);
+
+  useEffect(() => {
+    setRefinedTable(null);
+    if (!open || tab !== 'table' || !activePage || !activePage.currentDataUrl) return;
+    let cancelled = false;
+    extractTableFromPageAsync(activePage).then((res) => {
+      if (!cancelled) setRefinedTable(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, activePage]);
+
+  const extractedTable = refinedTable ?? syncTable;
 
   if (!open || !activePage) return null;
 
@@ -108,14 +124,22 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
       onSuccess();
       return;
     } catch {
-      if (copyAreaRef.current) {
-        copyAreaRef.current.focus();
-        copyAreaRef.current.select();
-        try {
-          if (document.execCommand('copy')) onSuccess();
-        } catch {
-          // ignore
-        }
+      // Fallback using a temporary off-screen textarea holding `val` so copy works in every tab
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try {
+        if (document.execCommand('copy')) onSuccess();
+      } catch {
+        // ignore
+      } finally {
+        document.body.removeChild(ta);
       }
     }
   };
@@ -339,7 +363,6 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
           {tab === 'copy' && (
             <div className="space-y-3">
               <textarea
-                ref={copyAreaRef}
                 readOnly
                 rows={9}
                 value={fullText}
@@ -385,11 +408,19 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
 
           {tab === 'table' && (
             <div className="space-y-3">
-              <p className="text-xs text-[var(--ink-secondary)]">
-                {isEn
-                  ? 'OCR coordinates are automatically aligned into rows and columns for Excel / Google Sheets.'
-                  : 'Fiş, fatura veya tablodaki OCR konumları otomatik satır/sütun hizasına dönüştürülür.'}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  {isEn
+                    ? 'OCR coordinates and table grid lines are automatically aligned for Excel / Google Sheets.'
+                    : 'Tablo çizgileri ve OCR konumları Excel / Google E-Tablolar için otomatik satır/sütun hizasına dönüştürülür.'}
+                </p>
+                {extractedTable.rows.length > 0 && (
+                  <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[var(--surface-hover)] text-[var(--ink-secondary)] border border-[var(--border-subtle)]">
+                    {extractedTable.rows.length} {isEn ? 'rows' : 'satır'} ×{' '}
+                    {extractedTable.columnCount} {isEn ? 'cols' : 'sütun'}
+                  </span>
+                )}
+              </div>
 
               {extractedTable.rows.length === 0 ? (
                 <p className="text-xs text-[var(--ink-muted)] py-8 text-center rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)]">
@@ -403,12 +434,14 @@ export const TextSearchModal: React.FC<TextSearchModalProps> = ({
                         {extractedTable.rows.map((row, rIdx) => (
                           <tr
                             key={rIdx}
-                            className="border-b border-[var(--border-subtle)] last:border-b-0"
+                            className={`border-b border-[var(--border-subtle)] last:border-b-0 ${
+                              rIdx === 0 ? 'bg-[var(--surface-hover)] font-semibold' : ''
+                            }`}
                           >
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
-                                className="px-2.5 py-1.5 text-[var(--ink-primary)] border-r border-[var(--border-subtle)] last:border-r-0 whitespace-nowrap"
+                                className="px-2.5 py-1.5 text-[var(--ink-primary)] border-r border-[var(--border-subtle)] last:border-r-0 max-w-[260px] whitespace-normal align-top"
                               >
                                 {cell || '—'}
                               </td>

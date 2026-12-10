@@ -8,6 +8,7 @@ import {
 } from '../piiDetector';
 import { parsePageRange } from '../pdfHandler';
 import {
+  detectTableGridFromImageData,
   extractTableFromPage,
   pagesToMarkdown,
   tableToCsv,
@@ -102,6 +103,165 @@ describe('DocFix v2 feature engines', () => {
     expect(tableToTsv(table)).toBe('Ürün\tTutar\nKalem\t120,00 TL');
     expect(tableToCsv(table)).toContain('"120,00 TL"');
     expect(pagesToMarkdown([page], 'fatura.pdf')).toContain('# fatura');
+  });
+
+  it('reconstructs multi-line word-granularity tables cleanly without false columns or border artifacts', () => {
+    // Exact word-level OCR coordinates from a 913x415 3-column table with wrapped rows and a misread "|" border
+    const words: Array<[string, number, number, number, number]> = [
+      ['Adım', 19, 18, 60, 31],
+      ['İşlem', 318, 15, 360, 35],
+      ['Kim', 617, 18, 646, 31],
+      ['yapar', 652, 21, 695, 35],
+      ['1', 20, 64, 26, 77],
+      ["NetGSM'e", 318, 64, 396, 77],
+      ['abone', 402, 64, 450, 77],
+      ['olmak', 455, 64, 503, 77],
+      ['(Abonelik)', 509, 63, 588, 81],
+      ['|', 602, 59, 611, 85],
+      ['Şube', 616, 64, 655, 81],
+      ['2', 20, 112, 29, 125],
+      ['Gönderici', 318, 112, 392, 125],
+      ['Adı', 398, 112, 423, 125],
+      ['(SMS', 429, 111, 471, 129],
+      ['Başlığı)', 477, 111, 535, 129],
+      ['ve', 540, 115, 558, 125],
+      ['Şube', 616, 112, 655, 129],
+      ['SMS', 318, 141, 354, 154],
+      ['paketi', 360, 141, 406, 158],
+      ['almak', 412, 141, 460, 154],
+      ['3', 20, 188, 29, 201],
+      ['API', 317, 188, 344, 201],
+      ['kullanıcısı', 351, 188, 427, 201],
+      ['oluşturmak', 434, 188, 523, 205],
+      ['ve', 528, 191, 545, 201],
+      ['API', 550, 188, 577, 201],
+      ['Şube', 616, 188, 655, 205],
+      ['şifresi', 318, 217, 365, 235],
+      ['almak', 371, 218, 419, 231],
+      ['4', 19, 265, 29, 278],
+      ['API', 317, 265, 344, 278],
+      ['bilgilerini', 351, 265, 420, 282],
+      ['sistemimize', 426, 265, 522, 278],
+      ['Şube', 616, 265, 655, 282],
+      ['(gerekirse', 661, 264, 739, 282],
+      ['bizim', 744, 265, 786, 278],
+      ['kaydetmek', 318, 290, 404, 316],
+      ['desteğimizle)', 616, 294, 722, 312],
+      ['5', 20, 341, 29, 354],
+      ['Ödeme', 318, 338, 374, 354],
+      ['sırasında', 380, 341, 450, 354],
+      ['fişi', 456, 340, 479, 358],
+      ['müşteriye', 485, 341, 562, 358],
+      ['Şube', 616, 341, 655, 358],
+      ['operatörü', 661, 341, 736, 358],
+      ['göndermek', 318, 371, 407, 388]
+    ];
+
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 913,
+      height: 415,
+      regions: words.map(([text, x0, y0, x1, y1], idx) => ({
+        id: `w-${idx}`,
+        text,
+        bbox: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+        confidence: 95,
+        source: 'ocr'
+      }))
+    };
+
+    const table = extractTableFromPage(page);
+    expect(table.columnCount).toBe(3);
+    expect(table.rows).toEqual([
+      ['Adım', 'İşlem', 'Kim yapar'],
+      ['1', "NetGSM'e abone olmak (Abonelik)", 'Şube'],
+      ['2', 'Gönderici Adı (SMS Başlığı) ve SMS paketi almak', 'Şube'],
+      ['3', 'API kullanıcısı oluşturmak ve API şifresi almak', 'Şube'],
+      ['4', 'API bilgilerini sistemimize kaydetmek', 'Şube (gerekirse bizim desteğimizle)'],
+      ['5', 'Ödeme sırasında fişi müşteriye göndermek', 'Şube operatörü']
+    ]);
+  });
+
+  it('detects horizontal and vertical grid lines from RGBA pixel buffers and splits bridged cells', () => {
+    const width = 300;
+    const height = 160;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    rgba.fill(255); // white background
+
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      const i = (y * width + x) * 4;
+      rgba[i] = r;
+      rgba[i + 1] = g;
+      rgba[i + 2] = b;
+      rgba[i + 3] = 255;
+    };
+
+    // Draw horizontal borders at y=10, 50, 105, 150
+    for (const y of [10, 50, 105, 150]) {
+      for (let x = 10; x <= 290; x++) setPx(x, y, 160, 160, 160);
+    }
+    // Draw vertical borders at x=10, 120, 290
+    for (const x of [10, 120, 290]) {
+      for (let y = 10; y <= 150; y++) setPx(x, y, 160, 160, 160);
+    }
+
+    const grid = detectTableGridFromImageData(rgba, width, height);
+    expect(grid.horizontalLines.length).toBeGreaterThanOrEqual(4);
+    expect(grid.verticalLines.some((x) => Math.abs(x - 120) <= 2)).toBe(true);
+
+    // Even if OCR merged two columns across x=120 or wrapped text in col 0, grid separates and groups properly
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width,
+      height,
+      regions: [
+        { id: 'h1', text: 'Alan', bbox: { x: 20, y: 22, width: 45, height: 14 }, confidence: 95, source: 'ocr' },
+        { id: 'h2', text: 'Değer', bbox: { x: 132, y: 22, width: 50, height: 14 }, confidence: 95, source: 'ocr' },
+        { id: 'r1a', text: 'Uzun Başlık', bbox: { x: 20, y: 60, width: 80, height: 14 }, confidence: 95, source: 'ocr' },
+        { id: 'r1b', text: 'Devamı', bbox: { x: 20, y: 80, width: 55, height: 14 }, confidence: 95, source: 'ocr' },
+        { id: 'r1v', text: '100 TL', bbox: { x: 132, y: 60, width: 50, height: 14 }, confidence: 95, source: 'ocr' },
+        { id: 'r2', text: 'Toplam 250 TL', bbox: { x: 20, y: 120, width: 170, height: 14 }, confidence: 95, source: 'ocr' }
+      ]
+    };
+
+    const table = extractTableFromPage(page, grid);
+    expect(table.columnCount).toBe(2);
+    expect(table.rows).toEqual([
+      ['Alan', 'Değer'],
+      ['Uzun Başlık Devamı', '100 TL'],
+      ['Toplam', '250 TL']
+    ]);
+  });
+
+  it('keeps right-aligned columns aligned and escapes double quotes in TSV for Excel', () => {
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 600,
+      height: 300,
+      regions: [
+        { id: '1', text: 'Ürün', bbox: { x: 20, y: 20, width: 60, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: '2', text: 'Fiyat', bbox: { x: 500, y: 20, width: 50, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: '3', text: 'A4 "Klasör"', bbox: { x: 20, y: 60, width: 120, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: '4', text: '45,00', bbox: { x: 500, y: 60, width: 50, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: '5', text: 'Yazıcı', bbox: { x: 20, y: 100, width: 70, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: '6', text: '12.450,00', bbox: { x: 460, y: 100, width: 90, height: 16 }, confidence: 98, source: 'ocr' }
+      ]
+    };
+
+    const table = extractTableFromPage(page);
+    expect(table.columnCount).toBe(2);
+    expect(table.rows).toEqual([
+      ['Ürün', 'Fiyat'],
+      ['A4 "Klasör"', '45,00'],
+      ['Yazıcı', '12.450,00']
+    ]);
+    expect(tableToTsv(table)).toBe('Ürün\tFiyat\n"A4 ""Klasör"""\t45,00\nYazıcı\t12.450,00');
   });
 
   it('formats watermark labels and keeps TR/EN translation keys in sync', () => {

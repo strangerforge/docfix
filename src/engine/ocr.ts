@@ -81,13 +81,15 @@ export function runLocalOcr(
   const blocks = result.data.blocks ?? [];
   let seq = 0;
 
+  const BORDER_ARTIFACT_RE = /^[|¦│┃║─━═┌┐└┘├┤┬┴┼]+$/;
+
   for (const block of blocks) {
     for (const para of block.paragraphs ?? []) {
       for (const line of para.lines ?? []) {
         if (granularity === 'word') {
           for (const word of line.words ?? []) {
             const cleaned = (word.text || '').trim();
-            if (!cleaned || word.confidence < 25) continue;
+            if (!cleaned || word.confidence < 25 || BORDER_ARTIFACT_RE.test(cleaned)) continue;
             const b = word.bbox;
             const w = b.x1 - b.x0;
             const h = b.y1 - b.y0;
@@ -103,9 +105,11 @@ export function runLocalOcr(
         } else {
           // Split a single OCR line into separate logical phrases when there is a large horizontal gap
           // (very common on forms / vehicle registration certificates with label + value columns!)
-          const words = (line.words ?? []).filter(
-            (w) => (w.text || '').trim().length > 0 && w.confidence >= 22
-          );
+          // Strip standalone table-border artifacts ("|", "│") first so borders never bridge two columns.
+          const words = (line.words ?? []).filter((w) => {
+            const t = (w.text || '').trim();
+            return t.length > 0 && w.confidence >= 22 && !BORDER_ARTIFACT_RE.test(t);
+          });
           if (words.length === 0) continue;
 
           const groups: Array<typeof words> = [];
