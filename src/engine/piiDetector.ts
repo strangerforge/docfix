@@ -71,7 +71,7 @@ const IBAN_COUNTRY_LENGTHS: Record<string, number> = {
  * Validates any ISO 13616 IBAN using ISO 7064 Mod-97.
  */
 export function isValidIban(raw: string): boolean {
-  const clean = raw.replace(/[\s-]+/g, '').toUpperCase();
+  const clean = raw.replace(/[\s.-]+/g, '').toUpperCase();
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(clean)) return false;
   const expectedLen = IBAN_COUNTRY_LENGTHS[clean.slice(0, 2)];
   if (!expectedLen || clean.length !== expectedLen) return false;
@@ -95,7 +95,7 @@ export function isValidIban(raw: string): boolean {
  * Validates a Turkish IBAN (TR + 24 digits) using ISO 7064 Mod-97.
  */
 export function isValidTrIban(raw: string): boolean {
-  const clean = raw.replace(/[\s-]+/g, '').toUpperCase();
+  const clean = raw.replace(/[\s.-]+/g, '').toUpperCase();
   if (!/^TR\d{24}$/.test(clean)) return false;
   return isValidIban(clean);
 }
@@ -121,7 +121,13 @@ export function isValidLuhn(raw: string): boolean {
 }
 
 function normalizeOcrDigits(raw: string): string {
-  return raw.replace(/[Oo]/g, '0').replace(/[Il]/g, '1');
+  return raw
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il]/g, '1')
+    .replace(/B/g, '8')
+    .replace(/S/g, '5')
+    .replace(/G/g, '6')
+    .replace(/Z/g, '2');
 }
 
 function estimateSubBBox(
@@ -187,7 +193,6 @@ function buildLineSegments(regions: TextRegion[]): LineSegment[] {
     const rMidY = (rY0 + rY1) / 2;
     const rX0 = r.bbox.x;
     const rX1 = r.bbox.x + r.bbox.width;
-    const rMidX = (rX0 + rX1) / 2;
 
     let bestLine: TextRegion[] | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
@@ -195,8 +200,6 @@ function buildLineSegments(regions: TextRegion[]): LineSegment[] {
     for (const line of lines) {
       // Never put horizontally overlapping boxes on the same line (stacked rows)
       let overlapsX = false;
-      let nearestRef = line[0];
-      let nearestDistX = Number.POSITIVE_INFINITY;
 
       for (const existing of line) {
         const eX0 = existing.bbox.x;
@@ -207,24 +210,23 @@ function buildLineSegments(regions: TextRegion[]): LineSegment[] {
           overlapsX = true;
           break;
         }
-        const dx = Math.abs(rMidX - (eX0 + eX1) / 2);
-        if (dx < nearestDistX) {
-          nearestDistX = dx;
-          nearestRef = existing;
-        }
       }
       if (overlapsX) continue;
 
-      const refY0 = nearestRef.bbox.y;
-      const refY1 = nearestRef.bbox.y + nearestRef.bbox.height;
-      const refMidY = (refY0 + refY1) / 2;
-      const minH = Math.max(6, Math.min(r.bbox.height, nearestRef.bbox.height));
-      const maxH = Math.max(r.bbox.height, nearestRef.bbox.height);
+      const lineY0 =
+        line.reduce((acc, item) => acc + item.bbox.y, 0) / line.length;
+      const lineY1 =
+        line.reduce((acc, item) => acc + item.bbox.y + item.bbox.height, 0) /
+        line.length;
+      const lineMidY = (lineY0 + lineY1) / 2;
+      const lineH = Math.max(6, lineY1 - lineY0);
+      const minH = Math.max(6, Math.min(r.bbox.height, lineH));
+      const maxH = Math.max(r.bbox.height, lineH);
       if (maxH > minH * 2.4) continue;
 
-      const yOverlap = Math.min(rY1, refY1) - Math.max(rY0, refY0);
-      const midDiff = Math.abs(rMidY - refMidY);
-      if (yOverlap >= minH * 0.35 || midDiff <= Math.max(5, minH * 0.55)) {
+      const yOverlap = Math.min(rY1, lineY1) - Math.max(rY0, lineY0);
+      const midDiff = Math.abs(rMidY - lineMidY);
+      if (yOverlap >= minH * 0.45 && midDiff <= minH * 0.5) {
         if (midDiff < bestScore) {
           bestScore = midDiff;
           bestLine = line;
@@ -397,8 +399,8 @@ function scanSegmentForPii(segment: LineSegment): RawSegmentMatch[] {
     return segment.precedingLineText;
   };
 
-  // 1a. Turkish IBAN (TR + 24 digits with any spacing or hyphenation)
-  const trIbanRe = /(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])TR(?:[\s-]*\d){24}(?!\d)/gi;
+  // 1a. Turkish IBAN (TR + 24 digits with any spacing, dots, or hyphenation)
+  const trIbanRe = /(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])TR(?:[\s.-]*\d){24}(?!\d)/gi;
   let m: RegExpExecArray | null;
   while ((m = trIbanRe.exec(text)) !== null) {
     const raw = m[0].trim();
@@ -406,17 +408,19 @@ function scanSegmentForPii(segment: LineSegment): RawSegmentMatch[] {
     accept('iban', start, start + raw.length, raw, isValidTrIban(raw));
   }
 
-  // 1b. Turkish IBAN with OCR letter/digit confusion (O/o->0, I/l->1), verified by Mod-97
-  const trIbanOcrRe = /(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])TR(?:[\s-]*[\dOolI]){24}(?![\dA-Za-z])/gi;
+  // 1b. Turkish IBAN with OCR letter/digit confusion (O/o->0, I/l->1, B->8, S->5, G->6, Z->2)
+  const trIbanOcrRe =
+    /(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])TR(?:[\s.-]*[\dOolIBSGZ]){24}(?![\dA-Za-z])/gi;
   while ((m = trIbanOcrRe.exec(text)) !== null) {
     const raw = m[0].trim();
     const start = m.index + m[0].indexOf(raw);
     const end = start + raw.length;
     if (overlapsAny(start, end, claimed)) continue;
-    const normalized = `TR${normalizeOcrDigits(raw.slice(2))}`;
-    if (isValidTrIban(normalized)) {
-      accept('iban', start, end, raw, true);
-    }
+    const body = raw.slice(2).replace(/[\s.-]+/g, '');
+    const digitCount = (body.match(/\d/g) ?? []).length;
+    if (digitCount < 20) continue;
+    const normalized = `TR${normalizeOcrDigits(body)}`;
+    accept('iban', start, end, raw, isValidTrIban(normalized));
   }
 
   // 1c. International ISO 13616 IBAN (strict country length + Mod-97 verified)
@@ -457,7 +461,7 @@ function scanSegmentForPii(segment: LineSegment): RawSegmentMatch[] {
 
   // 4a. Turkish Phone Numbers with prefix (+90, 0090, 90, or leading 0 / (0xxx))
   const trPhonePrefixRe =
-    /(?<!\d)(?:(?:\+|00)90[\s./-]*\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?|90[\s./-]+\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?|\(\s*0\s*(?:[2-5]\d{2}|8[05]0)\s*\)|0[\s./-]*\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?)[\s./-]*(?:\d{3}[\s./-]?\d{2}[\s./-]?\d{2}|\d{3}[\s./-]?\d{4}|\d{2}[\s./-]?\d{2}[\s./-]?\d{3})(?!\d)/g;
+    /(?<!\d)(?:(?:\+\s*|00\s*)90[\s./-]*\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?|90[\s./-]+\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?|\(\s*0\s*(?:[2-5]\d{2}|8[05]0)\s*\)|0[\s./-]*\(?\s*(?:[2-5]\d{2}|8[05]0)\s*\)?)[\s./-]*(?:\d{3}[\s./-]?\d{2}[\s./-]?\d{2}|\d{3}[\s./-]?\d{4}|\d{2}[\s./-]?\d{2}[\s./-]?\d{3})(?!\d)/g;
   while ((m = trPhonePrefixRe.exec(text)) !== null) {
     const raw = m[0].trim();
     const start = m.index + m[0].indexOf(raw);

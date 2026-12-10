@@ -39,7 +39,7 @@ It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **o
   - **Word Converter (`.docx`):** CamScanner-style A4 white page preview (`1/N`) with **Tap-to-Edit** headings, aligned paragraphs, bordered editable tables, live character counter, **Undo/Redo**, **Recognize Tables** ON/OFF toggle, rich HTML copy, and native multi-page `.docx` export.
 
 - **100% Offline-First Core & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, and run all OCR (`eng` + `tur`), image enhancement, redaction, and PDF workflows locally via WebAssembly and Canvas 2D.
-- **Smart PII Detection & One-Click Redaction:** Automatically scans OCR regions on-device with checksum validation for **Turkish National ID (T.C. Kimlik No)**, **TR IBAN (Mod-97)**, **payment cards (Luhn)**, phone numbers, emails, and license plates—redact selected items with blackout, pixelate, blur, or whiteout.
+- **Smart PII Detection & One-Click Redaction:** Reconstructs multi-region word-level OCR and native PDF text lines on-device to accurately detect **Turkish & International IBANs (Mod-97 + OCR noise tolerance)**, **Turkish National ID (T.C. Kimlik No — continuous, spaced, form-boxed & labeled)**, **payment cards (15–19 digit Luhn)**, **phone numbers**, **emails**, and **license plates**—redacting full multi-box spans or partial line matches with blackout, pixelate, blur, or whiteout.
 - **Security Watermarks & Editable Canvas Layers:** Add tiled or centered diagonal watermarks (with automatic date), wet signatures extracted from paper photos, rubber stamps, form-fill profile fields, QR codes, and annotations as **movable, resizable, toggleable layers**—or flatten them onto the page anytime.
 - **Adaptive Shadow Cleaning & On-Device Enhancement:** Integral-image illumination normalization eliminates harsh phone shadows and yellow lighting; includes **2× text super-resolution**, **edge-preserving bilateral denoise**, optional local `.onnx` file slot, and **Before/After split comparison slider**.
 - **Complete Multi-Page PDF & Batch Suite:** Open **password-protected PDFs** locally, merge multiple PDFs/photos, **split & export custom page ranges (`1-3, 7`)**, combine front-and-back scans onto A4, add **page number & date footers**, embed invisible searchable OCR text, enforce `< 2 MB` / `< 5 MB` limits, or process up to 30 photos in **Batch Mode**.
@@ -91,7 +91,7 @@ docfix/
 │   │   ├── ocr.ts               # Local offline Tesseract.js WASM OCR (EN/TR) + dark table-border pre-pass
 │   │   ├── pdfHandler.ts        # Native PDF text layer, password unlock, merge/split, footers & searchable PDF
 │   │   ├── textRenderer.ts      # Style-matched replacement text layout & rendering
-│   │   └── __tests__/           # Core, engine, table, XLSX, DOCX & PDF text-layer tests (33 tests)
+│   │   └── __tests__/           # Core, engine, PII, table, XLSX, DOCX & PDF text-layer tests (35 tests)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
 │   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit & security tests (33/33)
+npm test          # Vitest unit & security tests (35/35)
 npm run build     # Production PWA build
 ```
 

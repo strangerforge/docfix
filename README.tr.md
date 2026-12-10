@@ -39,7 +39,7 @@ Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesserac
   - **Word'e Dönüştür (`.docx`):** A4 beyaz sayfa önizlemesi (`1/N`), **dokunarak doğrudan metin ve tablo düzenleme**, canlı karakter sayacı, **Geri Al / İleri Al**, **Tablo Tanı (Açık/Kapalı)**, zengin HTML kopyalama ve çok sayfalı gerçek `.docx` dışa aktarma sağlar.
 
 - **%100 Çevrimdışı Çekirdek, TR / EN Dil & Açık / Koyu Tema:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, ofis için Açık veya Koyu modu seçin; tüm OCR (`eng` + `tur`), görüntü işleme ve PDF adımları tarayıcıda yerel çalışır.
-- **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** OCR çıktısında **T.C. Kimlik No (algoritma doğrulamalı)**, **TR IBAN (Mod-97)**, **kredi kartı (Luhn)**, telefon, e-posta ve araç plakalarını otomatik bulur; seçilenleri karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
+- **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** Kelime bazlı OCR ve doğal PDF metin kutularını satır bazında birleştirerek **TR ve uluslararası IBAN (Mod-97 + OCR karakter toleransı)**, **T.C. Kimlik No (bitişik, boşluklu, form kutucuklu ve etiketli)**, **kredi/banka kartı (Luhn)**, **telefon**, **e-posta** ve **araç plakalarını** otomatik bulur; çok kutulu veya kısmi satır eşleşmelerini karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
 - **Filigran & Düzenlenebilir Nesne Katmanları:** Tarihli çapraz güvenlik filigranları, **kağıttan çekilip şeffaf çıkarılmış ıslak imzalar**, hazır kaşeler, **hızlı form doldurma profilleri**, QR kodları ve işaretlemeler dışa aktarılana kadar **taşınabilir, boyutlandırılabilir ve gizlenebilir katmanlar** olarak yönetilir.
 - **Adaptif Gölge Temizleme & Cihaz İçi Netleştirme:** İntegral görüntü tabanlı lokal aydınlatma düzeltmesi sarı ışık ve telefon gölgelerini berrak beyaza çevirir; **2× metin süper-çözünürlük**, **gürültü temizleme**, opsiyonel yerel `.onnx` dosya yuvası ve **Öncesi / Sonrası kaydırma perdesi** içerir.
 - **Eksiksiz PDF & Toplu İşlem Akışı:** **Şifreli PDF'leri** yerelde açın, birden fazla PDF/fotoğrafı birleştirin, **sayfa aralığı (`1-3, 7`) ile ayrı PDF ayırın**, ön-arka A4 birleştirin, **sayfa numarası ve tarih alt bilgisi** ekleyin, `< 2 MB` / `< 5 MB` boyut hedefi seçin veya **Toplu İşlem** ile 30 fotoğrafı tek seferde tarayıp PDF yapın.
@@ -91,7 +91,7 @@ docfix/
 │   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR (EN/TR) + siyah kenarlık ön-işlemi
 │   │   ├── pdfHandler.ts        # Yerel PDF metin katmanı, şifreli PDF açma, birleştirme/ayırma & dışa aktarma
 │   │   ├── textRenderer.ts      # Stil uyumlu metin yerleşimi ve çizimi
-│   │   └── __tests__/           # Çekirdek, motor, tablo, XLSX, DOCX & PDF metin katmanı testleri (33 test)
+│   │   └── __tests__/           # Çekirdek, motor, PII, tablo, XLSX, DOCX & PDF metin katmanı testleri (35 test)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
 │   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim ve güvenlik testleri (33/33)
+npm test          # Vitest birim ve güvenlik testleri (35/35)
 npm run build     # Üretim PWA derlemesi
 ```
 

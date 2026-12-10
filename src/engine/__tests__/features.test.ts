@@ -603,8 +603,8 @@ describe('DocFix v2 feature engines', () => {
         // 3. Labeled T.C. Kimlik No with 1-digit OCR typo (label in left column, value in right column)
         { id: 'tckn-lbl', text: 'T.C. Kimlik No:', bbox: { x: 20, y: 80, width: 120, height: 16 }, confidence: 98, source: 'ocr' },
         { id: 'tckn-typo', text: '10000000147', bbox: { x: 240, y: 80, width: 110, height: 16 }, confidence: 90, source: 'ocr' },
-        // 4. OCR O/l confusion in Turkish IBAN (Mod-97 verified after normalization)
-        { id: 'iban-ocr', text: 'TR33 OOO6 l005 1978 6457 8413 26', bbox: { x: 20, y: 110, width: 320, height: 16 }, confidence: 88, source: 'ocr' },
+        // 4. OCR O/l/B/G confusion and dot separator in Turkish IBAN (Mod-97 verified after normalization)
+        { id: 'iban-ocr', text: 'TR33.OOO6 l005 1978 6457 8413 26', bbox: { x: 20, y: 110, width: 320, height: 16 }, confidence: 88, source: 'ocr' },
         // 5. International EU IBAN (hyphenated)
         { id: 'iban-de', text: 'DE89-3704-0044-0532-0130-00', bbox: { x: 20, y: 140, width: 260, height: 16 }, confidence: 96, source: 'ocr' },
         // 6. Word-split Turkish mobile phone (+90) and no-zero phone
