@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
+  applyPiiRedactionToRegions,
   detectPiiInPages,
+  isValidIban,
   isValidLuhn,
   isValidTcKimlik,
   isValidTrIban
@@ -499,5 +501,171 @@ describe('DocFix v2 feature engines', () => {
     expect(copy[(40 * width + 150) * 4]).toBe(255); // horizontal border erased
     expect(copy[(70 * width + 30) * 4]).toBe(255); // vertical border erased
     expect(copy[(56 * width + 62) * 4]).toBe(0); // interior text preserved
+  });
+
+  it('detects multi-region word-split IBAN tables without false positives and redacts cleanly', () => {
+    // Reproduces word-level OCR / PDF boxes where every 4-digit IBAN group is a separate TextRegion
+    // adjacent to a Tutar column (synthetic test IBANs only).
+    const makeIbanRow = (
+      rowIdx: number,
+      y: number,
+      parts: string[],
+      amount: string
+    ) => {
+      let x = 20;
+      const regs = parts.map((text, i) => {
+        const w = text.length === 2 ? 22 : 42;
+        const reg = {
+          id: `r${rowIdx}-p${i}`,
+          text,
+          bbox: { x, y, width: w, height: 15 },
+          confidence: 96,
+          source: 'ocr' as const
+        };
+        x += w + 5;
+        return reg;
+      });
+      regs.push({
+        id: `r${rowIdx}-amt`,
+        text: amount,
+        bbox: { x: 400, y, width: 95, height: 15 },
+        confidence: 98,
+        source: 'ocr' as const
+      });
+      return regs;
+    };
+
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 600,
+      height: 300,
+      regions: [
+        { id: 'hdr1', text: 'IBAN', bbox: { x: 20, y: 15, width: 44, height: 15 }, confidence: 99, source: 'ocr' },
+        { id: 'hdr2', text: 'Tutar', bbox: { x: 400, y: 15, width: 46, height: 15 }, confidence: 99, source: 'ocr' },
+        // Duplicate valid IBAN across rows 1 & 2, plus another valid IBAN on row 3
+        ...makeIbanRow(1, 45, ['TR33', '0006', '1005', '1978', '6457', '8413', '26'], '₺22.860,14'),
+        ...makeIbanRow(2, 72, ['TR33', '0006', '1005', '1978', '6457', '8413', '26'], '21624,83'),
+        ...makeIbanRow(3, 99, ['TR32', '0010', '0099', '9990', '1234', '5678', '90'], '481181')
+      ]
+    };
+
+    const matches = detectPiiInPages([page]);
+    expect(matches).toHaveLength(3);
+    expect(matches.every((m) => m.category === 'iban')).toBe(true);
+    expect(matches[0].matchedText).toBe('TR33 0006 1005 1978 6457 8413 26');
+    expect(matches[0].verified).toBe(true);
+    expect(matches[0].regionIds).toHaveLength(7);
+    // Union bbox must span from first chunk (x=20) to last chunk without reaching the Tutar column (x=400)
+    expect(matches[0].bbox.x).toBe(20);
+    expect(matches[0].bbox.x + matches[0].bbox.width).toBeLessThan(360);
+
+    // Redacting all 3 IBANs marks all 21 IBAN word regions deleted, keeps Tutar intact, and leaves 0 remaining PII
+    const updatedRegions = applyPiiRedactionToRegions(page.regions, matches);
+    expect(updatedRegions.find((r) => r.id === 'r1-p0')?.deleted).toBe(true);
+    expect(updatedRegions.find((r) => r.id === 'r1-p6')?.deleted).toBe(true);
+    expect(updatedRegions.find((r) => r.id === 'r1-amt')?.deleted).toBeFalsy();
+    expect(detectPiiInPages([{ ...page, regions: updatedRegions }])).toHaveLength(0);
+  });
+
+  it('detects all PII categories across word-split boxes, formatting variants, OCR confusions, and partial redaction', () => {
+    expect(isValidIban('DE89 3704 0044 0532 0130 00')).toBe(true);
+    expect(isValidIban('DE89 3704 0044 0532 0130 99')).toBe(false);
+
+    const wordRow = (prefix: string, y: number, tokens: string[], gap = 6) => {
+      let x = 20;
+      return tokens.map((text, idx) => {
+        const w = Math.max(12, text.length * 9);
+        const reg = {
+          id: `${prefix}-${idx}`,
+          text,
+          bbox: { x, y, width: w, height: 16 },
+          confidence: 95,
+          source: 'ocr' as const
+        };
+        x += w + gap;
+        return reg;
+      });
+    };
+
+    const page: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 900,
+      height: 700,
+      regions: [
+        // 1. Spaced T.C. Kimlik No split across 4 word boxes
+        ...wordRow('tckn-spaced', 20, ['100', '000', '001', '46']),
+        // 2. 11 individual form boxes for T.C. Kimlik No
+        ...wordRow('tckn-boxes', 50, ['1', '0', '0', '0', '0', '0', '0', '0', '1', '4', '6']),
+        // 3. Labeled T.C. Kimlik No with 1-digit OCR typo (label in left column, value in right column)
+        { id: 'tckn-lbl', text: 'T.C. Kimlik No:', bbox: { x: 20, y: 80, width: 120, height: 16 }, confidence: 98, source: 'ocr' },
+        { id: 'tckn-typo', text: '10000000147', bbox: { x: 240, y: 80, width: 110, height: 16 }, confidence: 90, source: 'ocr' },
+        // 4. OCR O/l confusion in Turkish IBAN (Mod-97 verified after normalization)
+        { id: 'iban-ocr', text: 'TR33 OOO6 l005 1978 6457 8413 26', bbox: { x: 20, y: 110, width: 320, height: 16 }, confidence: 88, source: 'ocr' },
+        // 5. International EU IBAN (hyphenated)
+        { id: 'iban-de', text: 'DE89-3704-0044-0532-0130-00', bbox: { x: 20, y: 140, width: 260, height: 16 }, confidence: 96, source: 'ocr' },
+        // 6. Word-split Turkish mobile phone (+90) and no-zero phone
+        ...wordRow('phone-intl', 170, ['+90', '(532)', '123', '45', '67']),
+        ...wordRow('phone-nozero', 200, ['532', '123', '45', '67']),
+        ...wordRow('phone-0850', 230, ['0850', '222', '00', '00']),
+        // 7. Word-split credit card (4x4) and 15-digit Amex
+        ...wordRow('card-visa', 260, ['4532', '0151', '1283', '0366']),
+        ...wordRow('card-amex', 290, ['3782', '822463', '10005']),
+        // 8. OCR-split email around "@"
+        ...wordRow('email-split', 320, ['ad.soyad', '@', 'kurum.gov.tr']),
+        // 9. Word-split Turkish license plate & labeled compact plate
+        ...wordRow('plate-word', 350, ['34', 'ABC', '1234']),
+        ...wordRow('plate-compact', 380, ['Plaka:', '35XYZ99']),
+        // 10. Non-PII noise that MUST NOT trigger false positives
+        ...wordRow('noise-currency', 410, ['10', 'TL', '250', '05', 'KG', '100', '10.12.2026']),
+        { id: 'noise-row-num', text: '1 2345678901', bbox: { x: 20, y: 440, width: 140, height: 16 }, confidence: 98, source: 'ocr' }
+      ]
+    };
+
+    const found = detectPiiInPages([page]);
+    const byCat = (cat: string) => found.filter((m) => m.category === cat);
+
+    expect(byCat('tckn')).toHaveLength(3);
+    expect(byCat('tckn').some((m) => m.matchedText === '100 000 001 46' && m.verified)).toBe(true);
+    expect(byCat('tckn').some((m) => m.matchedText === '1 0 0 0 0 0 0 0 1 4 6' && m.verified)).toBe(true);
+    expect(byCat('tckn').some((m) => m.matchedText === '10000000147' && !m.verified)).toBe(true);
+
+    expect(byCat('iban')).toHaveLength(2);
+    expect(byCat('iban').some((m) => m.matchedText.startsWith('TR33') && m.verified)).toBe(true);
+    expect(byCat('iban').some((m) => m.matchedText.startsWith('DE89') && m.verified)).toBe(true);
+
+    expect(byCat('phone')).toHaveLength(3);
+    expect(byCat('card')).toHaveLength(2);
+    expect(byCat('email')).toHaveLength(1);
+    expect(byCat('plate')).toHaveLength(2);
+
+    // Partial redaction: redacting ONLY TCKN from a shared line keeps phone intact & detectable
+    const sharedPage: DocumentPage = {
+      index: 0,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width: 800,
+      height: 100,
+      regions: [
+        {
+          id: 'shared-line',
+          text: 'TC: 10000000146 Tel: 0532 123 45 67',
+          bbox: { x: 20, y: 20, width: 420, height: 22 },
+          confidence: 97,
+          source: 'ocr'
+        }
+      ]
+    };
+    const sharedFound = detectPiiInPages([sharedPage]);
+    expect(sharedFound.map((m) => m.category).sort()).toEqual(['phone', 'tckn']);
+    const onlyTckn = sharedFound.filter((m) => m.category === 'tckn');
+    const afterPartial = applyPiiRedactionToRegions(sharedPage.regions, onlyTckn);
+    expect(afterPartial[0].deleted).toBeFalsy();
+    expect(afterPartial[0].text).toBe('TC: *********** Tel: 0532 123 45 67');
+    const remaining = detectPiiInPages([{ ...sharedPage, regions: afterPartial }]);
+    expect(remaining.map((m) => m.category)).toEqual(['phone']);
   });
 });

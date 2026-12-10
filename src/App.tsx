@@ -98,6 +98,7 @@ import {
   PdfPasswordRequiredError
 } from './engine/pdfHandler';
 import { applyWatermarkToDataUrl } from './engine/watermark';
+import { applyPiiRedactionToRegions } from './engine/piiDetector';
 import { flattenPageDataUrl } from './engine/layers';
 import {
   denoiseDocumentDataUrl,
@@ -2472,13 +2473,10 @@ export default function App() {
               style
             );
           }
-          const redactedRegionIds = new Set(list.map((m) => m.regionId));
           return {
             ...p,
             currentDataUrl: canvas.toDataURL('image/png'),
-            regions: p.regions.map((r) =>
-              redactedRegionIds.has(r.id) ? { ...r, deleted: true } : r
-            )
+            regions: applyPiiRedactionToRegions(p.regions, list)
           };
         })
       );

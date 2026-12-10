@@ -115,11 +115,20 @@ export type PiiCategory =
   | 'plate'
   | 'card';
 
+export interface PiiRegionSpan {
+  regionId: string;
+  start: number;
+  end: number;
+  fullRegion: boolean;
+}
+
 export interface PiiMatch {
   id: string;
   category: PiiCategory;
   pageIndex: number;
   regionId: string;
+  regionIds?: string[];
+  regionSpans?: PiiRegionSpan[];
   matchedText: string;
   fullText: string;
   bbox: BoundingBox;

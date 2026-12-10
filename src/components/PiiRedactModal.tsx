@@ -202,6 +202,11 @@ export const PiiRedactModal: React.FC<PiiRedactModalProps> = ({
                           >
                             {isEn ? meta.en : meta.tr}
                           </span>
+                          {!m.verified && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-amber-500/30 bg-amber-500/10 text-amber-500">
+                              {isEn ? 'OCR check' : 'OCR kontrol'}
+                            </span>
+                          )}
                           {pages.length > 1 && (
                             <span className="text-[10px] text-[var(--ink-muted)]">
                               {isEn ? `Page ${m.pageIndex + 1}` : `Sayfa ${m.pageIndex + 1}`}
