@@ -58,6 +58,17 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        // Enable continuous autofocus where supported (Android Chrome / modern mobile browsers)
+        const track = stream.getVideoTracks()[0];
+        if (track?.applyConstraints) {
+          try {
+            await track.applyConstraints({
+              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet]
+            });
+          } catch {
+            // Browser/camera does not expose focusMode constraint; continue normally
+          }
+        }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -87,31 +98,67 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const handleSnap = async () => {
     const video = videoRef.current;
     if (!video || !ready || processingSnap) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1920;
-    canvas.height = video.videoHeight || 1080;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    let dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    setProcessingSnap(true);
+    try {
+      let dataUrl: string | null = null;
 
-    if (autoCleanOnSnap) {
-      setProcessingSnap(true);
-      try {
-        const cleaned = await autoEnhanceDocumentDataUrl(dataUrl, { mode: 'adaptive' });
-        dataUrl = cleaned.dataUrl;
-      } catch {
-        // fallback to raw frame
-      } finally {
-        setProcessingSnap(false);
+      // Prefer true still-photo hardware capture (ImageCapture.takePhoto) on mobile Chrome/Android
+      // for full camera sensor resolution & hardware autofocus sharpness instead of 720p/1080p video frames.
+      const videoTrack = streamRef.current?.getVideoTracks()[0];
+      const ImageCaptureCtor = (
+        window as unknown as {
+          ImageCapture?: new (track: MediaStreamTrack) => {
+            takePhoto: (settings?: Record<string, unknown>) => Promise<Blob>;
+          };
+        }
+      ).ImageCapture;
+
+      if (videoTrack && ImageCaptureCtor) {
+        try {
+          const capturer = new ImageCaptureCtor(videoTrack);
+          const photoBlob = await capturer.takePhoto();
+          if (photoBlob && photoBlob.size > 0) {
+            dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = () => reject(new Error('Photo read failed'));
+              reader.readAsDataURL(photoBlob);
+            });
+          }
+        } catch {
+          // Fall back cleanly to high-res video frame capture
+        }
       }
-    }
 
-    if (multiPageMode) {
-      setCapturedPages((prev) => [...prev, dataUrl]);
-    } else {
-      onCapture(dataUrl, `Kamera-${stamp}.jpg`);
+      if (!dataUrl) {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth || 1920;
+        canvas.height = video.videoHeight || 1080;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL('image/png');
+      }
+
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+
+      if (autoCleanOnSnap) {
+        try {
+          // Use full CamScanner-grade crisp color scan (single-pass bicubic + keystone + morphological shadow clean)
+          const cleaned = await autoEnhanceDocumentDataUrl(dataUrl, { mode: 'color' });
+          dataUrl = cleaned.dataUrl;
+        } catch {
+          // fallback to raw frame
+        }
+      }
+
+      if (multiPageMode) {
+        setCapturedPages((prev) => [...prev, dataUrl]);
+      } else {
+        onCapture(dataUrl, `Kamera-${stamp}.png`);
+      }
+    } finally {
+      setProcessingSnap(false);
     }
   };
 

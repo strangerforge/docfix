@@ -616,12 +616,12 @@ function computeTargetDimensions(
     rawH = Math.max(200, Math.round((leftH + rightH) / 2));
   }
 
-  const minLongEdge = 1750;
-  const maxLongEdge = 2600;
+  const minLongEdge = 2050;
+  const maxLongEdge = 2800;
   const curLong = Math.max(rawW, rawH);
   const scaleOut =
     curLong < minLongEdge
-      ? Math.min(2.4, minLongEdge / curLong)
+      ? Math.min(2.6, minLongEdge / curLong)
       : curLong > maxLongEdge
       ? maxLongEdge / curLong
       : 1;
@@ -1262,19 +1262,62 @@ function estimateContentRectificationHomography(
     };
   };
 
-  const mx = Math.round(pw * 0.05);
-  const my = Math.round(ph * 0.06);
-  const topH = findBestSlope(hWeight, true, mx, pw - mx, my, Math.round(ph * 0.52));
-  const botH = findBestSlope(hWeight, true, mx, pw - mx, Math.round(ph * 0.48), ph - my);
-  const allH = findBestSlope(hWeight, true, mx, pw - mx, my, ph - my);
+  // Find the actual ink/border content bounding box so documents whose printed table sits
+  // only in the top third (e.g. half-filled A4 sheets) still rectify accurately, and scan
+  // outer-left / outer-right thirds so center table dividers never mask outer keystone tilt!
+  const mx = Math.max(2, Math.round(pw * 0.01));
+  const my = Math.max(2, Math.round(ph * 0.015));
 
-  const leftV = findBestSlope(vWeight, false, mx, Math.round(pw * 0.52), my, ph - my);
-  const rightV = findBestSlope(vWeight, false, Math.round(pw * 0.48), pw - mx, my, ph - my);
+  let cX0 = pw - mx;
+  let cX1 = mx;
+  let cY0 = ph - my;
+  let cY1 = my;
+  let edgePxCount = 0;
+  for (let y = my; y < ph - my; y++) {
+    const row = y * pw;
+    for (let x = mx; x < pw - mx; x++) {
+      if (hWeight[row + x] > 0 || vWeight[row + x] > 0) {
+        if (x < cX0) cX0 = x;
+        if (x > cX1) cX1 = x;
+        if (y < cY0) cY0 = y;
+        if (y > cY1) cY1 = y;
+        edgePxCount++;
+      }
+    }
+  }
+  if (edgePxCount < 40 || cX1 - cX0 < pw * 0.2 || cY1 - cY0 < ph * 0.08) {
+    cX0 = mx;
+    cX1 = pw - mx;
+    cY0 = my;
+    cY1 = ph - my;
+  }
+
+  const contentW = Math.max(20, cX1 - cX0);
+  const contentH = Math.max(20, cY1 - cY0);
+  const contentMidY = Math.round((cY0 + cY1) / 2);
+  const padY = Math.max(3, Math.round(contentH * 0.06));
+  const padX = Math.max(3, Math.round(contentW * 0.04));
+
+  const hx0 = Math.max(mx, cX0 - padX);
+  const hx1 = Math.min(pw - mx, cX1 + padX);
+  const hy0 = Math.max(my, cY0 - padY);
+  const hy1 = Math.min(ph - my, cY1 + padY);
+
+  const topH = findBestSlope(hWeight, true, hx0, hx1, hy0, Math.min(hy1, contentMidY + padY));
+  const botH = findBestSlope(hWeight, true, hx0, hx1, Math.max(hy0, contentMidY - padY), hy1);
+  const allH = findBestSlope(hWeight, true, hx0, hx1, hy0, hy1);
+
+  // Strictly outer-left 34% and outer-right 34% of content width so center dividers never vote
+  const leftEndX = Math.min(pw - mx, Math.round(cX0 + contentW * 0.34));
+  const rightStartX = Math.max(mx, Math.round(cX1 - contentW * 0.34));
+  const leftV = findBestSlope(vWeight, false, hx0, leftEndX, hy0, hy1);
+  const rightV = findBestSlope(vWeight, false, rightStartX, hx1, hy0, hy1);
 
   let mTop = 0;
   let mBot = 0;
   let hasHoriz = false;
   if (
+    contentH >= ph * 0.16 &&
     topH.sharpness >= 1.3 &&
     botH.sharpness >= 1.3 &&
     Math.abs(topH.deg - botH.deg) <= 4.2
@@ -1292,9 +1335,9 @@ function estimateContentRectificationHomography(
   let kRight = 0;
   let hasVert = false;
   if (
-    leftV.sharpness >= 1.32 &&
-    rightV.sharpness >= 1.32 &&
-    Math.abs(leftV.deg - rightV.deg) <= 4.2
+    leftV.sharpness >= 1.28 &&
+    rightV.sharpness >= 1.28 &&
+    Math.abs(leftV.deg - rightV.deg) <= 4.5
   ) {
     kLeft = leftV.slope;
     kRight = rightV.slope;
