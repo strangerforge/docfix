@@ -11,6 +11,7 @@ import {
 import { extractNativePdfTextRegions, parsePageRange } from '../pdfHandler';
 import { eraseDarkTableGridLines } from '../ocr';
 import {
+  buildTakePhotoOptions,
   cleanBorderRimBuffer,
   composeHomography3x3,
   computeSafePhotoSettings,
@@ -797,5 +798,28 @@ describe('DocFix v2 feature engines', () => {
     expect(safe50).toEqual({ imageWidth: 4096, imageHeight: 3072 });
     expect((safe50!.imageWidth - 640) % 16).toBe(0);
     expect((safe50!.imageHeight - 480) % 16).toBe(0);
+
+    // 4. buildTakePhotoOptions maps single-shot flash modes and leaves fillLightMode unset in torch mode
+    const supported = ['off', 'auto', 'flash'] as const;
+    expect(buildTakePhotoOptions(safe50, 'torch', supported)).toEqual({
+      imageWidth: 4096,
+      imageHeight: 3072
+    });
+    expect(buildTakePhotoOptions(safe50, 'on', supported)).toEqual({
+      imageWidth: 4096,
+      imageHeight: 3072,
+      fillLightMode: 'flash'
+    });
+    expect(buildTakePhotoOptions(safe50, 'auto', supported)).toEqual({
+      imageWidth: 4096,
+      imageHeight: 3072,
+      fillLightMode: 'auto'
+    });
+    expect(buildTakePhotoOptions(safe50, 'off', supported)).toEqual({
+      imageWidth: 4096,
+      imageHeight: 3072,
+      fillLightMode: 'off'
+    });
+    expect(buildTakePhotoOptions(undefined, 'on', ['off'])).toBeUndefined();
   });
 });

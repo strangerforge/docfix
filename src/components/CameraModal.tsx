@@ -1,6 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, ImagePlus, Layers, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
-import { autoEnhanceDocumentDataUrl, computeSafePhotoSettings } from '../engine/autoScan';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  ImagePlus,
+  Layers,
+  RefreshCw,
+  Trash2,
+  Wand2,
+  X,
+  Zap,
+  ZapOff
+} from 'lucide-react';
+import {
+  autoEnhanceDocumentDataUrl,
+  buildTakePhotoOptions,
+  CameraFlashMode,
+  computeSafePhotoSettings,
+  FillLightMode
+} from '../engine/autoScan';
+
+const FLASH_OPTIONS: ReadonlyArray<{ id: CameraFlashMode; label: string }> = [
+  { id: 'on', label: 'Açık' },
+  { id: 'off', label: 'Kapalı' },
+  { id: 'auto', label: 'Otomatik' },
+  { id: 'torch', label: 'Açık Kal' }
+];
 
 interface CameraModalProps {
   open: boolean;
@@ -24,24 +48,104 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const torchActiveRef = useRef(false);
+  const supportedFillLightsRef = useRef<FillLightMode[] | null>(null);
+  const flashNoticeTimerRef = useRef<number | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [multiPageMode, setMultiPageMode] = useState(false);
   const [autoCleanOnSnap, setAutoCleanOnSnap] = useState(true);
+  const [flashMode, setFlashMode] = useState<CameraFlashMode>('off');
+  const [flashMenuOpen, setFlashMenuOpen] = useState(false);
+  const [flashNotice, setFlashNotice] = useState<string | null>(null);
   const [processingSnap, setProcessingSnap] = useState(false);
   const [capturedPages, setCapturedPages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [focusRing, setFocusRing] = useState<{ x: number; y: number } | null>(null);
 
+  const showFlashNotice = useCallback((message: string) => {
+    setFlashNotice(message);
+    if (flashNoticeTimerRef.current !== null) {
+      window.clearTimeout(flashNoticeTimerRef.current);
+    }
+    flashNoticeTimerRef.current = window.setTimeout(() => {
+      setFlashNotice(null);
+      flashNoticeTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const setTorchState = useCallback(async (enabled: boolean): Promise<boolean> => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!enabled) {
+      const wasActive = torchActiveRef.current;
+      torchActiveRef.current = false;
+      if (wasActive && track?.applyConstraints) {
+        try {
+          await track.applyConstraints({
+            advanced: [{ torch: false } as MediaTrackConstraintSet]
+          });
+        } catch {
+          // Hardware torch will also release when the track stops
+        }
+      }
+      return true;
+    }
+    if (!track?.applyConstraints) return false;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: true } as MediaTrackConstraintSet]
+      });
+      torchActiveRef.current = true;
+      return true;
+    } catch {
+      torchActiveRef.current = false;
+      return false;
+    }
+  }, []);
+
+  const stopStreamSafely = useCallback((stream: MediaStream | null) => {
+    if (!stream) return;
+    const shouldReleaseTorch = torchActiveRef.current;
+    torchActiveRef.current = false;
+    stream.getTracks().forEach((track) => {
+      if (shouldReleaseTorch && track.kind === 'video' && track.applyConstraints) {
+        track
+          .applyConstraints({
+            advanced: [{ torch: false } as MediaTrackConstraintSet]
+          })
+          .catch(() => {})
+          .finally(() => track.stop());
+      } else {
+        track.stop();
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashNoticeTimerRef.current !== null) {
+        window.clearTimeout(flashNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!open) {
       setCapturedPages([]);
+      setFlashMode('off');
+      setFlashMenuOpen(false);
+      setFlashNotice(null);
+      supportedFillLightsRef.current = null;
       return;
     }
 
     let cancelled = false;
     setError(null);
     setReady(false);
+    setFlashMode('off');
+    setFlashMenuOpen(false);
+    setFlashNotice(null);
+    supportedFillLightsRef.current = null;
 
     async function startCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -62,7 +166,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           audio: false
         });
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+          stopStreamSafely(stream);
           return;
         }
         // Enable continuous autofocus where supported (Android Chrome / modern mobile browsers)
@@ -75,6 +179,28 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           } catch {
             // Browser/camera does not expose focusMode constraint; continue normally
           }
+        }
+        // Query supported still-photo fillLightMode options asynchronously when available
+        const ImageCaptureCtor = (
+          window as unknown as {
+            ImageCapture?: new (t: MediaStreamTrack) => {
+              getPhotoCapabilities?: () => Promise<{ fillLightMode?: FillLightMode[] }>;
+            };
+          }
+        ).ImageCapture;
+        if (track && ImageCaptureCtor) {
+          try {
+            const caps = await new ImageCaptureCtor(track).getPhotoCapabilities?.();
+            if (!cancelled && Array.isArray(caps?.fillLightMode)) {
+              supportedFillLightsRef.current = caps.fillLightMode;
+            }
+          } catch {
+            // Ignore when photo capabilities cannot be queried
+          }
+        }
+        if (cancelled) {
+          stopStreamSafely(stream);
+          return;
         }
         streamRef.current = stream;
         if (videoRef.current) {
@@ -91,16 +217,67 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
     startCamera();
 
-    return () => {
-      cancelled = true;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && torchActiveRef.current) {
+        void setTorchState(false);
+        setFlashMode('off');
       }
     };
-  }, [open, facingMode]);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopStreamSafely(streamRef.current);
+      streamRef.current = null;
+    };
+  }, [open, facingMode, setTorchState, stopStreamSafely]);
 
   if (!open) return null;
+
+  const handleSelectFlashMode = async (next: CameraFlashMode) => {
+    setFlashMenuOpen(false);
+    if (next === 'torch') {
+      if (facingMode === 'user') {
+        showFlashNotice('Sürekli flaş yalnızca arka kamerada kullanılabilir.');
+        return;
+      }
+      const ok = await setTorchState(true);
+      if (!ok) {
+        setFlashMode('off');
+        showFlashNotice('Bu cihaz veya tarayıcı sürekli flaş modunu desteklemiyor.');
+        return;
+      }
+      setFlashMode('torch');
+      return;
+    }
+
+    if (torchActiveRef.current) {
+      await setTorchState(false);
+    }
+    if (next === 'on' || next === 'auto') {
+      if (facingMode === 'user') {
+        setFlashMode('off');
+        showFlashNotice('Flaş yalnızca arka kamerada kullanılabilir.');
+        return;
+      }
+      const supported = supportedFillLightsRef.current;
+      const needed: FillLightMode = next === 'on' ? 'flash' : 'auto';
+      if (supported && !supported.includes(needed)) {
+        setFlashMode('off');
+        showFlashNotice('Bu cihaz seçilen flaş modunu tarayıcıdan desteklemiyor.');
+        return;
+      }
+    }
+    setFlashMode(next);
+  };
+
+  const handleCloseModal = async () => {
+    await setTorchState(false);
+    setFlashMode('off');
+    setFlashMenuOpen(false);
+    onClose();
+  };
 
   const handleTapFocus = async (e: React.MouseEvent<HTMLVideoElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -116,14 +293,20 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         advanced: [
           {
             focusMode: 'single-shot',
-            pointsOfInterest: [{ x: nx, y: ny }]
+            pointsOfInterest: [{ x: nx, y: ny }],
+            ...(torchActiveRef.current ? { torch: true } : {})
           } as unknown as MediaTrackConstraintSet
         ]
       });
     } catch {
       try {
         await track.applyConstraints({
-          advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet]
+          advanced: [
+            {
+              focusMode: 'continuous',
+              ...(torchActiveRef.current ? { torch: true } : {})
+            } as MediaTrackConstraintSet
+          ]
         });
       } catch {
         // Ignore on cameras without programmatic focus control
@@ -148,6 +331,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
             getPhotoCapabilities?: () => Promise<{
               imageWidth?: { min?: number; max?: number; step?: number };
               imageHeight?: { min?: number; max?: number; step?: number };
+              fillLightMode?: FillLightMode[];
             }>;
             takePhoto: (settings?: Record<string, unknown>) => Promise<Blob>;
           };
@@ -161,10 +345,24 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           if (capturer.getPhotoCapabilities) {
             try {
               const caps = await capturer.getPhotoCapabilities();
-              photoSettings = computeSafePhotoSettings(caps, 4096);
+              if (Array.isArray(caps?.fillLightMode)) {
+                supportedFillLightsRef.current = caps.fillLightMode;
+              }
+              photoSettings = buildTakePhotoOptions(
+                computeSafePhotoSettings(caps, 4096),
+                flashMode,
+                caps?.fillLightMode
+              );
             } catch {
               // Use default still-photo settings if capabilities query is unsupported
             }
+          }
+          if (!photoSettings) {
+            photoSettings = buildTakePhotoOptions(
+              undefined,
+              flashMode,
+              supportedFillLightsRef.current ?? undefined
+            );
           }
           let photoBlob: Blob | null = null;
           if (photoSettings) {
@@ -201,6 +399,13 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       }
 
       const rawDataUrl = dataUrl;
+
+      // Turn off continuous torch immediately once the single-page frame has been captured
+      if (!multiPageMode && torchActiveRef.current) {
+        await setTorchState(false);
+        setFlashMode('off');
+      }
+
       let autoCropped = false;
       let cleanedApplied = false;
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -231,11 +436,15 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     }
   };
 
-  const handleFinishMultiPage = () => {
+  const handleFinishMultiPage = async () => {
     if (capturedPages.length === 0) return;
+    if (torchActiveRef.current) {
+      await setTorchState(false);
+      setFlashMode('off');
+    }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     if (capturedPages.length === 1) {
-      onCapture(capturedPages[0], `Kamera-${stamp}.jpg`);
+      onCapture(capturedPages[0], `Kamera-${stamp}.png`);
     } else {
       onCaptureMultiPage(capturedPages, `Tarama-${stamp}.pdf`);
     }
@@ -243,25 +452,28 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0b0b0e] text-zinc-100">
-      <div className="safe-pt flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#121216]">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold text-sm">Kamerayla Belge Çek</span>
+      <div className="safe-pt flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-white/[0.08] bg-[#121216]">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <span className="font-semibold text-sm truncate">
+            <span className="sm:hidden">Kamera</span>
+            <span className="hidden sm:inline">Kamerayla Belge Çek</span>
+          </span>
           <button
             type="button"
             onClick={() => setMultiPageMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+            className={`shrink-0 inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
               multiPageMode
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>{multiPageMode ? 'Çoklu Sayfa (PDF)' : 'Tek Sayfa'}</span>
+            <span>{multiPageMode ? 'Çoklu (PDF)' : 'Tek Sayfa'}</span>
           </button>
           <button
             type="button"
             onClick={() => setAutoCleanOnSnap((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition ${
+            className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition ${
               autoCleanOnSnap
                 ? 'bg-emerald-600 border-emerald-500 text-white'
                 : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
@@ -273,15 +485,81 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
-          aria-label="Kapat"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!error && (
+            <button
+              type="button"
+              disabled={!ready}
+              onClick={() => setFlashMenuOpen((v) => !v)}
+              className={`relative inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition disabled:opacity-40 ${
+                flashMode === 'torch'
+                  ? 'bg-teal-500/20 border-teal-400/60 text-teal-300'
+                  : flashMode === 'on'
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                  : flashMode === 'auto'
+                  ? 'bg-white/10 border-white/20 text-zinc-100'
+                  : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
+              }`}
+              aria-label="Flaş modu"
+              aria-expanded={flashMenuOpen}
+              aria-haspopup="menu"
+              title="Flaş ayarları (Açık / Kapalı / Otomatik / Açık Kal)"
+            >
+              {flashMode === 'off' ? (
+                <ZapOff className="w-4 h-4" />
+              ) : (
+                <Zap className="w-4 h-4" />
+              )}
+              {flashMode === 'auto' && (
+                <span className="text-[10px] font-bold leading-none">A</span>
+              )}
+              {flashMode === 'torch' && (
+                <span className="hidden sm:inline">Açık Kal</span>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void handleCloseModal();
+            }}
+            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+            aria-label="Kapat"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
+
+      {!error && flashMenuOpen && (
+        <div
+          role="menu"
+          aria-label="Flaş seçenekleri"
+          className="grid grid-cols-4 gap-1.5 px-3 py-2 bg-[#0d0d11]/95 border-b border-white/[0.08]"
+        >
+          {FLASH_OPTIONS.map((opt) => {
+            const active = flashMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  void handleSelectFlashMode(opt.id);
+                }}
+                className={`py-2 px-2 rounded-lg text-xs text-center transition ${
+                  active
+                    ? 'bg-white/[0.14] text-teal-300 font-semibold'
+                    : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white font-medium'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="relative flex-1 flex items-center justify-center overflow-hidden bg-black">
         {error ? (
@@ -305,9 +583,30 @@ export const CameraModal: React.FC<CameraModalProps> = ({
               ref={videoRef}
               playsInline
               muted
-              onClick={handleTapFocus}
+              onClick={(e) => {
+                if (flashMenuOpen) setFlashMenuOpen(false);
+                void handleTapFocus(e);
+              }}
               className="w-full h-full object-contain cursor-crosshair"
             />
+            {flashMode === 'torch' && !flashNotice && (
+              <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/75 border border-teal-400/40 text-[11px] font-medium text-teal-300 whitespace-nowrap">
+                <Zap className="w-3 h-3" />
+                <span>
+                  {multiPageMode
+                    ? 'Flaş sürekli açık — tamamlayınca kapanır'
+                    : 'Flaş sürekli açık — çekim sonrası kapanır'}
+                </span>
+              </div>
+            )}
+            {flashNotice && (
+              <div
+                role="status"
+                className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[90%] text-center px-3 py-1.5 rounded-lg bg-black/85 border border-white/15 text-xs text-amber-200"
+              >
+                {flashNotice}
+              </div>
+            )}
             {focusRing && (
               <div
                 className="pointer-events-none absolute w-14 h-14 -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-emerald-400 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
@@ -392,8 +691,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onClose();
-              onFallbackFilePick();
+              void handleCloseModal().then(() => onFallbackFilePick());
             }}
             className="flex flex-col items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition"
           >

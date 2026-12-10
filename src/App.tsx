@@ -1897,14 +1897,9 @@ export default function App() {
   };
 
   const handleOpenPrimaryCamera = () => {
-    // On mobile phones, the native camera app enables full hardware resolution, PDAF autofocus,
-    // OIS multi-frame HDR, and factory ISP lens-distortion correction (which WebRTC disables).
-    const isMobile =
-      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    if (isMobile && nativeCameraInputRef.current) {
-      nativeCameraInputRef.current.click();
-      return;
-    }
+    // Open DocFix's camera modal on both desktop and mobile so the flash bar (incl. continuous
+    // torch "Açık Kal"), tap-to-focus, and multi-page PDF capture stay directly reachable.
+    // Users can still switch to the OS camera anytime via the "Sistem Kamerası" button inside.
     setCameraOpen(true);
   };
 

@@ -3091,6 +3091,29 @@ export function computeSafePhotoSettings(
   };
 }
 
+export type CameraFlashMode = 'on' | 'off' | 'auto' | 'torch';
+export type FillLightMode = 'auto' | 'off' | 'flash';
+
+/**
+ * Merges the selected flash mode into `ImageCapture.takePhoto` options while preserving
+ * continuous hardware torch illumination (omitting `fillLightMode` when `flashMode === 'torch'`
+ * prevents Android Camera2 devices from flickering or turning off the LED right before shutter).
+ */
+export function buildTakePhotoOptions(
+  baseSettings: { imageWidth: number; imageHeight: number } | undefined,
+  flashMode: CameraFlashMode,
+  supportedFillLightModes?: readonly FillLightMode[]
+): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = baseSettings ? { ...baseSettings } : {};
+  if (flashMode !== 'torch' && supportedFillLightModes && supportedFillLightModes.length > 0) {
+    const mapped: FillLightMode = flashMode === 'on' ? 'flash' : flashMode;
+    if (supportedFillLightModes.includes(mapped)) {
+      out.fillLightMode = mapped;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
  * Centers and fits any image cleanly on a print-ready white A4 page (1654x2339 @ 200 DPI).
  */
