@@ -108,6 +108,10 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       const ImageCaptureCtor = (
         window as unknown as {
           ImageCapture?: new (track: MediaStreamTrack) => {
+            getPhotoCapabilities?: () => Promise<{
+              imageWidth?: { max?: number };
+              imageHeight?: { max?: number };
+            }>;
             takePhoto: (settings?: Record<string, unknown>) => Promise<Blob>;
           };
         }
@@ -116,7 +120,21 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (videoTrack && ImageCaptureCtor) {
         try {
           const capturer = new ImageCaptureCtor(videoTrack);
-          const photoBlob = await capturer.takePhoto();
+          let photoSettings: Record<string, unknown> | undefined;
+          if (capturer.getPhotoCapabilities) {
+            try {
+              const caps = await capturer.getPhotoCapabilities();
+              if (caps?.imageWidth?.max && caps?.imageHeight?.max) {
+                photoSettings = {
+                  imageWidth: Math.min(4096, caps.imageWidth.max),
+                  imageHeight: Math.min(4096, caps.imageHeight.max)
+                };
+              }
+            } catch {
+              // Use default still-photo settings if capabilities query is unsupported
+            }
+          }
+          const photoBlob = await capturer.takePhoto(photoSettings);
           if (photoBlob && photoBlob.size > 0) {
             dataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();

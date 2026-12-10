@@ -614,6 +614,12 @@ function computeTargetDimensions(
     const rightH = Math.hypot(br.x - tr.x, br.y - tr.y);
     rawW = Math.max(200, Math.round((topW + botW) / 2));
     rawH = Math.max(200, Math.round((leftH + rightH) / 2));
+    // Gently restore true A4 proportion (0.7071) when perspective foreshortening slightly
+    // narrows/widens a portrait A4 sheet (leaves narrow receipts <0.63 and wide/landscape untouched)
+    const ratio = rawW / rawH;
+    if (ratio >= 0.64 && ratio <= 0.76) {
+      rawW = Math.round(rawH * 0.7071);
+    }
   }
 
   const minLongEdge = 2050;
@@ -1154,8 +1160,8 @@ function estimateContentRectificationHomography(
       const gy = Math.abs(lum[row + pw + x] - lum[row - pw + x]);
       const hw = gy - gx * 0.9;
       const vw = gx - gy * 0.9;
-      if (hw > 12) hRaw[row + x] = hw;
-      if (vw > 12) vRaw[row + x] = vw;
+      if (hw > 8) hRaw[row + x] = hw;
+      if (vw > 8) vRaw[row + x] = vw;
     }
   }
   const hWeight = new Float32Array(pw * ph);
@@ -1195,7 +1201,7 @@ function estimateContentRectificationHomography(
     x1: number,
     y0: number,
     y1: number
-  ): { deg: number; slope: number; sharpness: number } => {
+  ): { deg: number; slope: number; sharpness: number; peakBin: number } => {
     const binCount = horizontal ? ph : pw;
     const bins = new Float32Array(binCount);
 
@@ -1255,10 +1261,22 @@ function estimateContentRectificationHomography(
       }
     }
 
+    // Re-evaluate at bestDeg to locate the exact dominant printed border bin
+    evalDeg(bestDeg);
+    let peakBin = Math.round(horizontal ? (y0 + y1) / 2 : (x0 + x1) / 2);
+    let peakVal = -1;
+    for (let i = 0; i < binCount; i++) {
+      if (bins[i] > peakVal) {
+        peakVal = bins[i];
+        peakBin = i;
+      }
+    }
+
     return {
       deg: bestDeg,
       slope: Math.tan((bestDeg * Math.PI) / 180),
-      sharpness: bestEnergy / medEnergy
+      sharpness: bestEnergy / medEnergy,
+      peakBin
     };
   };
 
@@ -1316,15 +1334,18 @@ function estimateContentRectificationHomography(
   let mTop = 0;
   let mBot = 0;
   let hasHoriz = false;
+  let hasTwoHoriz = false;
   if (
-    contentH >= ph * 0.16 &&
-    topH.sharpness >= 1.3 &&
-    botH.sharpness >= 1.3 &&
+    contentH >= ph * 0.14 &&
+    topH.sharpness >= 1.28 &&
+    botH.sharpness >= 1.28 &&
+    botH.peakBin - topH.peakBin >= ph * 0.12 &&
     Math.abs(topH.deg - botH.deg) <= 4.2
   ) {
     mTop = topH.slope;
     mBot = botH.slope;
     hasHoriz = true;
+    hasTwoHoriz = true;
   } else if (allH.sharpness >= 1.25) {
     mTop = allH.slope;
     mBot = allH.slope;
@@ -1334,14 +1355,17 @@ function estimateContentRectificationHomography(
   let kLeft = 0;
   let kRight = 0;
   let hasVert = false;
+  let hasTwoVert = false;
   if (
-    leftV.sharpness >= 1.28 &&
-    rightV.sharpness >= 1.28 &&
+    leftV.sharpness >= 1.26 &&
+    rightV.sharpness >= 1.26 &&
+    rightV.peakBin - leftV.peakBin >= pw * 0.3 &&
     Math.abs(leftV.deg - rightV.deg) <= 4.5
   ) {
     kLeft = leftV.slope;
     kRight = rightV.slope;
     hasVert = true;
+    hasTwoVert = true;
   } else if (leftV.sharpness >= 1.45 && leftV.sharpness > rightV.sharpness) {
     kLeft = leftV.slope;
     kRight = leftV.slope;
@@ -1363,8 +1387,8 @@ function estimateContentRectificationHomography(
     mBot = -avgK;
   }
 
-  // Skip negligible corrections (< 0.16°)
-  const minSlope = Math.tan((0.16 * Math.PI) / 180);
+  // Skip negligible corrections (< 0.15°)
+  const minSlope = Math.tan((0.15 * Math.PI) / 180);
   if (
     Math.abs(mTop) < minSlope &&
     Math.abs(mBot) < minSlope &&
@@ -1374,35 +1398,72 @@ function estimateContentRectificationHomography(
     return null;
   }
 
+  // Anchor each measured slope at its TRUE border position (yTop/yBot/xLeft/xRight) instead of
+  // assuming 0..dstH, so a table occupying the top 25% of an A4 sheet straightens 100% cleanly!
   const dCx = (dstW - 1) / 2;
   const dCy = (dstH - 1) / 2;
+  const yTop = hasTwoHoriz ? topH.peakBin / scale : 0;
+  const yBot = hasTwoHoriz ? botH.peakBin / scale : dstH - 1;
+  const xLeft = hasTwoVert ? leftV.peakBin / scale : 0;
+  const xRight = hasTwoVert ? rightV.peakBin / scale : dstW - 1;
+
   const topLine: [Point2D, Point2D] = [
-    { x: 0, y: -mTop * dCx },
-    { x: dstW - 1, y: mTop * dCx }
+    { x: 0, y: yTop - mTop * dCx },
+    { x: dstW - 1, y: yTop + mTop * dCx }
   ];
   const botLine: [Point2D, Point2D] = [
-    { x: 0, y: dstH - 1 - mBot * dCx },
-    { x: dstW - 1, y: dstH - 1 + mBot * dCx }
+    { x: 0, y: yBot - mBot * dCx },
+    { x: dstW - 1, y: yBot + mBot * dCx }
   ];
   const leftLine: [Point2D, Point2D] = [
-    { x: -kLeft * dCy, y: 0 },
-    { x: kLeft * dCy, y: dstH - 1 }
+    { x: xLeft - kLeft * dCy, y: 0 },
+    { x: xLeft + kLeft * dCy, y: dstH - 1 }
   ];
   const rightLine: [Point2D, Point2D] = [
-    { x: dstW - 1 - kRight * dCy, y: 0 },
-    { x: dstW - 1 + kRight * dCy, y: dstH - 1 }
+    { x: xRight - kRight * dCy, y: 0 },
+    { x: xRight + kRight * dCy, y: dstH - 1 }
   ];
 
-  const pTL = intersectLines(topLine[0], topLine[1], leftLine[0], leftLine[1]);
-  const pTR = intersectLines(topLine[0], topLine[1], rightLine[0], rightLine[1]);
-  const pBR = intersectLines(botLine[0], botLine[1], rightLine[0], rightLine[1]);
-  const pBL = intersectLines(botLine[0], botLine[1], leftLine[0], leftLine[1]);
-  if (!pTL || !pTR || !pBR || !pBL) return null;
+  const qTL = intersectLines(topLine[0], topLine[1], leftLine[0], leftLine[1]);
+  const qTR = intersectLines(topLine[0], topLine[1], rightLine[0], rightLine[1]);
+  const qBR = intersectLines(botLine[0], botLine[1], rightLine[0], rightLine[1]);
+  const qBL = intersectLines(botLine[0], botLine[1], leftLine[0], leftLine[1]);
+  if (!qTL || !qTR || !qBR || !qBL) return null;
 
-  // Keep refined corners safely inside the detected paper so dark desk edges never re-enter
-  const maxOutX = quad ? dstW * 0.024 : 0;
-  const maxOutY = quad ? dstH * 0.024 : 0;
-  const pts: [Point2D, Point2D, Point2D, Point2D] = [pTL, pTR, pBR, pBL];
+  const Hraw = computeHomography(
+    [qTL, qTR, qBR, qBL],
+    [
+      { x: xLeft, y: yTop },
+      { x: xRight, y: yTop },
+      { x: xRight, y: yBot },
+      { x: xLeft, y: yBot }
+    ]
+  );
+  if (!Hraw) return null;
+
+  // Project the 4 full-page corners through Hraw to verify well-behaved geometry & paper bounds
+  const projectPt = (H: Float64Array, u: number, v: number): Point2D => {
+    const den = H[6] * u + H[7] * v + H[8];
+    return {
+      x: (H[0] * u + H[1] * v + H[2]) / den,
+      y: (H[3] * u + H[4] * v + H[5]) / den
+    };
+  };
+  const pts: [Point2D, Point2D, Point2D, Point2D] = [
+    projectPt(Hraw, 0, 0),
+    projectPt(Hraw, dstW - 1, 0),
+    projectPt(Hraw, dstW - 1, dstH - 1),
+    projectPt(Hraw, 0, dstH - 1)
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const ang = cornerAngleDeg(pts[(i + 3) % 4], pts[i], pts[(i + 1) % 4]);
+    if (ang < 78 || ang > 102) return null;
+  }
+
+  // Keep refined full-page corners safely inside the detected paper so dark desk edges never re-enter
+  const maxOutX = quad ? dstW * 0.028 : 0;
+  const maxOutY = quad ? dstH * 0.028 : 0;
   let shrink = 1;
   for (const pt of pts) {
     if (pt.x < -maxOutX) {
@@ -1416,7 +1477,7 @@ function estimateContentRectificationHomography(
       shrink = Math.min(shrink, (dCy + maxOutY) / Math.max(1, pt.y - dCy));
     }
   }
-  if (shrink < 0.85) return null;
+  if (shrink < 0.84) return null;
   if (shrink < 1) {
     for (let i = 0; i < 4; i++) {
       pts[i] = {
@@ -1424,14 +1485,15 @@ function estimateContentRectificationHomography(
         y: dCy + (pts[i].y - dCy) * shrink
       };
     }
+    return computeHomography(pts, [
+      { x: 0, y: 0 },
+      { x: dstW - 1, y: 0 },
+      { x: dstW - 1, y: dstH - 1 },
+      { x: 0, y: dstH - 1 }
+    ]);
   }
 
-  return computeHomography(pts, [
-    { x: 0, y: 0 },
-    { x: dstW - 1, y: 0 },
-    { x: dstW - 1, y: dstH - 1 },
-    { x: 0, y: dstH - 1 }
-  ]);
+  return Hraw;
 }
 
 /**
@@ -1694,47 +1756,201 @@ function normalizeIlluminationAndScan(
   const scaleX = (bw - 1) / Math.max(1, w - 1);
   const scaleY = (bh - 1) / Math.max(1, h - 1);
 
-  for (let y = 0; y < h; y++) {
-    const fy = y * scaleY;
-    const gy0 = Math.floor(fy);
-    const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
-    const wy = fy - gy0;
-    const row = y * w;
+  if (mode === 'color' && !isColoredPaper) {
+    // Pass 1: Linear paper-surface division with coarse 4x4 paper-only white balance
+    const total = w * h;
+    const relR = new Float32Array(total);
+    const relG = new Float32Array(total);
+    const relB = new Float32Array(total);
+    const relL = new Float32Array(total);
 
-    for (let x = 0; x < w; x++) {
-      const fx = x * scaleX;
-      const gx0 = Math.floor(fx);
-      const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
-      const wx = fx - gx0;
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
+      const ny = y / Math.max(1, h - 1);
+      const row = y * w;
 
-      const idx = (row + x) * 4;
-      const r = d[idx];
-      const g = d[idx + 1];
-      const b = d[idx + 2];
-      const oIdx = (row + x) * 3;
+      for (let x = 0; x < w; x++) {
+        const fx = x * scaleX;
+        const gx0 = Math.floor(fx);
+        const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+        const wx = fx - gx0;
+        const nx = x / Math.max(1, w - 1);
 
-      if (mode === 'soft') {
-        const bgL = Math.max(42, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
-        const targetBg = isColoredPaper ? globalRefLum : 250;
-        const gain = Math.min(2.3, targetBg / bgL);
-        let nr = Math.min(255, r * gain);
-        let ng = Math.min(255, g * gain);
-        let nb = Math.min(255, b * gain);
-        const nLum = (0.299 * nr + 0.587 * ng + 0.114 * nb) / 255;
-        if (nLum < 0.78) {
-          const factor = 0.86 + 0.14 * (nLum / 0.78);
-          nr *= factor;
-          ng *= factor;
-          nb *= factor;
-        }
-        outRGB[oIdx] = nr;
-        outRGB[oIdx + 1] = ng;
-        outRGB[oIdx + 2] = nb;
-        continue;
+        const bgL = Math.max(38, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
+        const bgR = Math.max(34, bgL * sampleWb(wbGridR, nx, ny));
+        const bgG = Math.max(34, bgL * sampleWb(wbGridG, nx, ny));
+        const bgB = Math.max(34, bgL * sampleWb(wbGridB, nx, ny));
+
+        const i = row + x;
+        const p = i * 4;
+        const nr = Math.min(1.12, d[p] / bgR);
+        const ng = Math.min(1.12, d[p + 1] / bgG);
+        const nb = Math.min(1.12, d[p + 2] / bgB);
+        relR[i] = nr;
+        relG[i] = ng;
+        relB[i] = nb;
+        relL[i] = 0.299 * nr + 0.587 * ng + 0.114 * nb;
       }
+    }
 
-      // mode === 'color': CamScanner-grade Crisp Color Document Scan
-      if (isColoredPaper) {
+    // Pass 2: Pre-curve 2-scale linear unsharp mask on relL — deepens thin 0.5pt borders and
+    // 10pt body text while tightening white gaps inside double borders (zero flat-paper noise)
+    const sharpL = new Float32Array(relL);
+    const inkSamples: number[] = [];
+    const w2 = w * 2;
+    for (let y = 2; y < h - 2; y++) {
+      const row = y * w;
+      for (let x = 2; x < w - 2; x++) {
+        const i = row + x;
+        const c = relL[i];
+        const blur3 =
+          (relL[i - w - 1] +
+            2 * relL[i - w] +
+            relL[i - w + 1] +
+            2 * relL[i - 1] +
+            4 * c +
+            2 * relL[i + 1] +
+            relL[i + w - 1] +
+            2 * relL[i + w] +
+            relL[i + w + 1]) *
+          0.0625;
+        const blur5 =
+          (relL[i - 2] + relL[i + 2] + relL[i - w2] + relL[i + w2] + blur3 * 4) * 0.125;
+        const d3 = c - blur3;
+        const d5 = c - blur5;
+        let sl = c;
+        if (Math.abs(d3) > 0.012 || Math.abs(d5) > 0.016) {
+          sl = c + d3 * 0.72 + d5 * 0.28;
+          if (sl < 0) sl = 0;
+          else if (sl > 1.15) sl = 1.15;
+        }
+        sharpL[i] = sl;
+        if ((i & 3) === 0 && sl < 0.8) {
+          inkSamples.push(sl);
+        }
+      }
+    }
+
+    // Adaptive document black-point from actual ink density (turns faint phone-captured 10pt text
+    // and 0.5pt borders into CamScanner-grade jet black without bloating bold strokes)
+    let blackPt = 0.54;
+    if (inkSamples.length >= 40) {
+      inkSamples.sort((a, b) => a - b);
+      const inkP30 = inkSamples[Math.floor(inkSamples.length * 0.3)] ?? 0.52;
+      blackPt = Math.max(0.48, Math.min(0.62, inkP30 * 0.68 + 0.18));
+    }
+    const whitePt = 0.895;
+    const invSpan = 1 / Math.max(0.15, whitePt - blackPt);
+
+    // Pass 3: Crisp scanner sigmoid + genuine chromatic ink preservation
+    for (let i = 0; i < total; i++) {
+      const nr = relR[i];
+      const ng = relG[i];
+      const nb = relB[i];
+      const sl = sharpL[i];
+      const maxN = nr > ng ? (nr > nb ? nr : nb) : ng > nb ? ng : nb;
+      const minN = nr < ng ? (nr < nb ? nr : nb) : ng < nb ? ng : nb;
+      const relChroma = maxN - minN;
+      const relSat = relChroma / Math.max(0.22, maxN);
+      const oIdx = i * 3;
+
+      if (
+        (sl >= 0.89 && relChroma < 0.09) ||
+        (sl >= 0.915 && relChroma < 0.22)
+      ) {
+        outRGB[oIdx] = 255;
+        outRGB[oIdx + 1] = 255;
+        outRGB[oIdx + 2] = 255;
+      } else {
+        let targetLum: number;
+        if (sl <= blackPt) {
+          targetLum = Math.max(0, (sl / blackPt) * 6);
+        } else if (sl >= whitePt) {
+          targetLum = 255;
+        } else {
+          const t = (sl - blackPt) * invSpan;
+          const s = t * t * (3 - 2 * t);
+          targetLum = 6 + Math.pow(s, 1.85) * 249;
+        }
+
+        const lumInkGate =
+          sl >= 0.88 ? 0 : sl <= 0.78 ? 1 : (0.88 - sl) / (0.88 - 0.78);
+        if (lumInkGate <= 0 || relChroma <= 0.085 || relSat <= 0.22) {
+          outRGB[oIdx] = targetLum;
+          outRGB[oIdx + 1] = targetLum;
+          outRGB[oIdx + 2] = targetLum;
+        } else {
+          const ct = Math.min(1, (relChroma - 0.085) / (0.17 - 0.085));
+          const st = Math.min(1, (relSat - 0.22) / (0.36 - 0.22));
+          const colorWeight =
+            ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
+          const curLum = relL[i] * 255;
+          const inkDark =
+            sl >= 0.89 ? 255 : Math.pow(Math.max(0, sl / 0.89), 1.55) * 255;
+          const chromaBoost = 1.65;
+          const colR = Math.max(
+            0,
+            Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
+          );
+          const colG = Math.max(
+            0,
+            Math.min(255, inkDark + (ng * 255 - curLum) * chromaBoost)
+          );
+          const colB = Math.max(
+            0,
+            Math.min(255, inkDark + (nb * 255 - curLum) * chromaBoost)
+          );
+          const invW = 1 - colorWeight;
+          outRGB[oIdx] = targetLum * invW + colR * colorWeight;
+          outRGB[oIdx + 1] = targetLum * invW + colG * colorWeight;
+          outRGB[oIdx + 2] = targetLum * invW + colB * colorWeight;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
+      const row = y * w;
+
+      for (let x = 0; x < w; x++) {
+        const fx = x * scaleX;
+        const gx0 = Math.floor(fx);
+        const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+        const wx = fx - gx0;
+
+        const idx = (row + x) * 4;
+        const r = d[idx];
+        const g = d[idx + 1];
+        const b = d[idx + 2];
+        const oIdx = (row + x) * 3;
+
+        if (mode === 'soft') {
+          const bgL = Math.max(42, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
+          const targetBg = isColoredPaper ? globalRefLum : 250;
+          const gain = Math.min(2.3, targetBg / bgL);
+          let nr = Math.min(255, r * gain);
+          let ng = Math.min(255, g * gain);
+          let nb = Math.min(255, b * gain);
+          const nLum = (0.299 * nr + 0.587 * ng + 0.114 * nb) / 255;
+          if (nLum < 0.78) {
+            const factor = 0.86 + 0.14 * (nLum / 0.78);
+            nr *= factor;
+            ng *= factor;
+            nb *= factor;
+          }
+          outRGB[oIdx] = nr;
+          outRGB[oIdx + 1] = ng;
+          outRGB[oIdx + 2] = nb;
+          continue;
+        }
+
+        // Colored security paper (e.g. blue/green ruhsat)
         const bgL = Math.max(42, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
         const gain = Math.min(2.4, globalRefLum / bgL);
         let nr = Math.min(255, r * gain);
@@ -1751,100 +1967,12 @@ function normalizeIlluminationAndScan(
         outRGB[oIdx] = nr;
         outRGB[oIdx + 1] = ng;
         outRGB[oIdx + 2] = nb;
-      } else {
-        // White/cream paper: luminance morphological background * coarse 4x4 paper white balance
-        // removes all shadows, fold bands, and warm/cool corner casts with ZERO ink halo!
-        const nx = x / Math.max(1, w - 1);
-        const ny = y / Math.max(1, h - 1);
-        const bgL = Math.max(38, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
-        const bgR = Math.max(34, bgL * sampleWb(wbGridR, nx, ny));
-        const bgG = Math.max(34, bgL * sampleWb(wbGridG, nx, ny));
-        const bgB = Math.max(34, bgL * sampleWb(wbGridB, nx, ny));
-
-        const nr = Math.min(1.12, r / bgR);
-        const ng = Math.min(1.12, g / bgG);
-        const nb = Math.min(1.12, b / bgB);
-        const relLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-        const maxN = nr > ng ? (nr > nb ? nr : nb) : ng > nb ? ng : nb;
-        const minN = nr < ng ? (nr < nb ? nr : nb) : ng < nb ? ng : nb;
-        const relChroma = maxN - minN;
-        const relSat = relChroma / Math.max(0.22, maxN);
-
-        // Spotless snow-white background snap for achromatic paper, grain, fold haze,
-        // and warm/cool highlight casts — while keeping 0.5pt sub-pixel table lines continuous
-        if (
-          (relLum >= 0.892 && relChroma < 0.09) ||
-          (relLum >= 0.915 && relChroma < 0.22)
-        ) {
-          outRGB[oIdx] = 255;
-          outRGB[oIdx + 1] = 255;
-          outRGB[oIdx + 2] = 255;
-        } else {
-          // Crisp achromatic S-curve (jet black text + continuous unbroken thin borders & dots)
-          let targetLum: number;
-          if (relLum <= 0.4) {
-            targetLum = Math.max(0, (relLum / 0.4) * 8);
-          } else if (relLum >= 0.902) {
-            targetLum = 255;
-          } else {
-            const t = (relLum - 0.4) / (0.902 - 0.4);
-            const s = t * t * (3 - 2 * t);
-            targetLum = 8 + Math.pow(s, 1.38) * 247;
-          }
-
-          // Require genuine chromaticity (both chroma AND saturation) so slight warm/cool
-          // JPEG noise on black printed text/borders never turns brown, while vivid blue pen
-          // and red stamps preserve rich natural color
-          const lumInkGate =
-            relLum >= 0.88
-              ? 0
-              : relLum <= 0.78
-              ? 1
-              : (0.88 - relLum) / (0.88 - 0.78);
-          if (
-            lumInkGate <= 0 ||
-            relChroma <= 0.085 ||
-            relSat <= 0.22
-          ) {
-            outRGB[oIdx] = targetLum;
-            outRGB[oIdx + 1] = targetLum;
-            outRGB[oIdx + 2] = targetLum;
-          } else {
-            const ct = Math.min(1, (relChroma - 0.085) / (0.17 - 0.085));
-            const st = Math.min(1, (relSat - 0.22) / (0.36 - 0.22));
-            const cSmooth = ct * ct * (3 - 2 * ct);
-            const sSmooth = st * st * (3 - 2 * st);
-            const colorWeight = cSmooth * sSmooth * lumInkGate;
-            const curLum = relLum * 255;
-            const inkDark =
-              relLum >= 0.89
-                ? 255
-                : Math.pow(Math.max(0, relLum / 0.89), 1.48) * 255;
-            const chromaBoost = 1.62;
-            const colR = Math.max(
-              0,
-              Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
-            );
-            const colG = Math.max(
-              0,
-              Math.min(255, inkDark + (ng * 255 - curLum) * chromaBoost)
-            );
-            const colB = Math.max(
-              0,
-              Math.min(255, inkDark + (nb * 255 - curLum) * chromaBoost)
-            );
-            const invW = 1 - colorWeight;
-            outRGB[oIdx] = targetLum * invW + colR * colorWeight;
-            outRGB[oIdx + 1] = targetLum * invW + colG * colorWeight;
-            outRGB[oIdx + 2] = targetLum * invW + colB * colorWeight;
-          }
-        }
       }
     }
   }
 
-  // Edge-aware 3x3 Gaussian-weighted Unsharp Mask (sharp text & lines, zero paper noise or line pinching)
-  const sharpAmt = mode === 'soft' ? 0.2 : 0.36;
+  // Gentle post-curve edge polish (main sharpening already applied cleanly pre-curve on linear relL)
+  const sharpAmt = mode === 'soft' ? 0.2 : 0.2;
   for (let y = 1; y < h - 1; y++) {
     const row = y * w;
     for (let x = 1; x < w - 1; x++) {
