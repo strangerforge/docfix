@@ -314,6 +314,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* About */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              {settings.uiLanguage === 'en' ? 'About' : 'Hakkında'}
+            </h4>
+            <div className="p-3.5 rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs">
+              <div className="flex items-center justify-between gap-3 pb-2.5">
+                <span className="text-[var(--ink-secondary)]">
+                  {settings.uiLanguage === 'en' ? 'Version' : 'Sürüm'}
+                </span>
+                <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                  v{__APP_VERSION__}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-[var(--ink-secondary)]">
+                  {settings.uiLanguage === 'en' ? 'Website' : 'İnternet Sitesi'}
+                </span>
+                <a
+                  href="https://belgemetin.vercel.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-sky-400 hover:underline truncate"
+                >
+                  https://belgemetin.vercel.app
+                </a>
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-2.5">
+                <span className="text-[var(--ink-secondary)]">
+                  {settings.uiLanguage === 'en' ? 'Developer' : 'Geliştirici'}
+                </span>
+                <a
+                  href="https://github.com/strangerforge"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-sky-400 hover:underline"
+                >
+                  strangerforge
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
