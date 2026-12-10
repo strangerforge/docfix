@@ -2435,7 +2435,7 @@ function normalizeIlluminationAndScan(
     const rangeLutSize = 256;
     const rangeLutMax = 0.36;
     const rangeLutScale = (rangeLutSize - 1) / rangeLutMax;
-    const sigmaR = 0.068;
+    const sigmaR = 0.082;
     const invTwoSigmaR2 = 1 / (2 * sigmaR * sigmaR);
     const rangeLut = new Float32Array(rangeLutSize);
     for (let k = 0; k < rangeLutSize; k++) {
@@ -2509,8 +2509,8 @@ function normalizeIlluminationAndScan(
         const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
         let sl = c + sd3 * 0.85 + sd5 * 0.32;
 
-        // Open narrow bright gaps trapped between parallel dark strokes (double table borders)
-        if (c >= 0.46 && c < 0.9) {
+        // Gently open narrow bright gaps trapped between parallel dark strokes without causing moire breaks
+        if (c >= 0.48 && c < 0.88) {
           const hLeftMin = Math.min(denL[i - 1], denL[i - 2], denL[i - 3]);
           const hRightMin = Math.min(denL[i + 1], denL[i + 2], denL[i + 3]);
           const hRidge = Math.min(c - hLeftMin, c - hRightMin);
@@ -2518,9 +2518,9 @@ function normalizeIlluminationAndScan(
           const vBotMin = Math.min(denL[i + w], denL[i + w2], denL[i + w3]);
           const vRidge = Math.min(c - vTopMin, c - vBotMin);
           const ridge = hRidge > vRidge ? hRidge : vRidge;
-          if (ridge > 0.065) {
-            const lift = Math.min(1, (ridge - 0.065) / 0.14);
-            sl = sl + (0.96 - sl) * (lift * 0.78);
+          if (ridge > 0.095) {
+            const lift = Math.min(1, (ridge - 0.095) / 0.16);
+            sl = sl + (0.93 - sl) * (lift * 0.48);
           }
         }
 
@@ -2541,7 +2541,7 @@ function normalizeIlluminationAndScan(
       const inkP25 = inkSamples[Math.floor(inkSamples.length * 0.25)] ?? 0.45;
       blackPt = Math.max(0.38, Math.min(0.54, inkP25 * 0.6 + 0.14));
     }
-    const whitePt = 0.885;
+    const whitePt = 0.87;
     const invSpan = 1 / Math.max(0.15, whitePt - blackPt);
 
     // Pass 3: Crisp anti-aliased scanner sigmoid + genuine chromatic ink preservation
@@ -2557,8 +2557,8 @@ function normalizeIlluminationAndScan(
       const oIdx = i * 3;
 
       if (
-        (sl >= 0.88 && relChroma < 0.09) ||
-        (sl >= 0.91 && relChroma < 0.22)
+        (sl >= 0.865 && relChroma < 0.1) ||
+        (sl >= 0.9 && relChroma < 0.24)
       ) {
         outRGB[oIdx] = 255;
         outRGB[oIdx + 1] = 255;
@@ -2572,18 +2572,18 @@ function normalizeIlluminationAndScan(
         } else {
           const t = (sl - blackPt) * invSpan;
           const s = t * t * (3 - 2 * t);
-          targetLum = 4 + Math.pow(s, 1.55) * 251;
+          targetLum = 4 + Math.pow(s, 1.65) * 251;
         }
 
         const lumInkGate =
-          sl >= 0.88 ? 0 : sl <= 0.78 ? 1 : (0.88 - sl) / (0.88 - 0.78);
-        if (lumInkGate <= 0 || relChroma <= 0.085 || relSat <= 0.22) {
+          sl >= 0.865 ? 0 : sl <= 0.77 ? 1 : (0.865 - sl) / (0.865 - 0.77);
+        if (lumInkGate <= 0 || relChroma <= 0.115 || relSat <= 0.27) {
           outRGB[oIdx] = targetLum;
           outRGB[oIdx + 1] = targetLum;
           outRGB[oIdx + 2] = targetLum;
         } else {
-          const ct = Math.min(1, (relChroma - 0.085) / (0.17 - 0.085));
-          const st = Math.min(1, (relSat - 0.22) / (0.36 - 0.22));
+          const ct = Math.min(1, (relChroma - 0.115) / (0.2 - 0.115));
+          const st = Math.min(1, (relSat - 0.27) / (0.4 - 0.27));
           const colorWeight =
             ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
           const curLum = relL[i] * 255;
