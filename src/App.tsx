@@ -193,6 +193,7 @@ function loadSavedSettings(): AppSettings {
           parsed.autoScanMode === 'adaptive'
             ? parsed.autoScanMode
             : 'color',
+        autoOcrOnLoad: parsed.autoOcrOnLoad === true,
         ocrLanguage:
           parsed.ocrLanguage === 'tur' || parsed.ocrLanguage === 'eng'
             ? parsed.ocrLanguage
@@ -211,6 +212,7 @@ function loadSavedSettings(): AppSettings {
     theme: 'dark',
     uiLanguage: 'tr',
     autoScanMode: 'color',
+    autoOcrOnLoad: false,
     ocrLanguage: 'tur+eng',
     ocrGranularity: 'line',
     storageFolderName: null
@@ -270,6 +272,7 @@ export default function App() {
     cropped: boolean;
   } | null>(null);
   const [autoMenuOpen, setAutoMenuOpen] = useState(false);
+  const [ocrMenuOpen, setOcrMenuOpen] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [redactStyle, setRedactStyle] = useState<RedactStyle>('pixelate');
   const [perspectiveQuad, setPerspectiveQuad] = useState<QuadCorners | null>(null);
@@ -669,10 +672,16 @@ export default function App() {
       );
       setActiveStamp(null);
       setIsDirty(false);
+      ocrJobIdRef.current += 1;
+      setOcrLoading(false);
+      setOcrProgress(0);
+      setShowBoxes(false);
 
-      runOcrForPage(finalUrl, 0);
+      if (settings.autoOcrOnLoad || pendingConvertTargetRef.current) {
+        runOcrForPage(finalUrl, 0);
+      }
     },
-    [runOcrForPage]
+    [runOcrForPage, settings.autoOcrOnLoad]
   );
 
   const handleFileSelected = async (file: File, pdfPassword?: string) => {
@@ -734,8 +743,10 @@ export default function App() {
             if (target === 'excel') setExcelModalOpen(true);
             else if (target === 'word') setWordModalOpen(true);
           }
-        } else {
+        } else if (settings.autoOcrOnLoad || pendingConvertTargetRef.current) {
           runOcrForPage(pages[0].currentDataUrl, 0);
+        } else {
+          setShowBoxes(false);
         }
       } catch (err) {
         setOcrLoading(false);
@@ -1140,11 +1151,16 @@ export default function App() {
         height: res.height,
         regions: []
       }));
+      const shouldReOcr = settings.autoOcrOnLoad || activePage.regions.length > 0;
       setToolMode('select');
       setSelectedRegionId(null);
       setAutoFixNotice(null);
-      notify('Belge kırpıldı, metinler yeniden taranıyor...');
-      runOcrForPage(res.dataUrl, activePage.index);
+      if (shouldReOcr) {
+        notify('Belge kırpıldı, metinler yeniden taranıyor...');
+        runOcrForPage(res.dataUrl, activePage.index);
+      } else {
+        notify('Belge kırpıldı.');
+      }
     } catch {
       notify('Kırpma işlemi başarısız oldu.', 'error');
     } finally {
@@ -1185,9 +1201,14 @@ export default function App() {
         }));
         setPerspectiveQuad([rotated[3], rotated[0], rotated[1], rotated[2]]);
       }
+      const shouldReOcr = settings.autoOcrOnLoad || activePage.regions.length > 0;
       setAutoFixNotice(null);
-      notify('Belge 90° döndürüldü, metinler yeniden taranıyor...');
-      runOcrForPage(res.dataUrl, activePage.index);
+      if (shouldReOcr) {
+        notify('Belge 90° döndürüldü, metinler yeniden taranıyor...');
+        runOcrForPage(res.dataUrl, activePage.index);
+      } else {
+        notify('Belge 90° döndürüldü.');
+      }
     } catch {
       notify('Döndürme başarısız oldu.', 'error');
     } finally {
@@ -1312,12 +1333,17 @@ export default function App() {
         height: finalH,
         regions: []
       }));
+      const shouldReOcr = settings.autoOcrOnLoad || activePage.regions.length > 0;
       setEnhanceAfterPerspective(false);
       setToolMode('select');
       setSelectedRegionId(null);
       setAutoFixNotice(null);
-      notify('Belge perspektifi düzeltildi, metinler yeniden taranıyor...');
-      runOcrForPage(finalUrl, activePage.index);
+      if (shouldReOcr) {
+        notify('Belge perspektifi düzeltildi, metinler yeniden taranıyor...');
+        runOcrForPage(finalUrl, activePage.index);
+      } else {
+        notify('Belge perspektifi düzeltildi.');
+      }
     } catch {
       notify('Perspektif düzeltme başarısız oldu.', 'error');
     } finally {
@@ -1370,9 +1396,11 @@ export default function App() {
       setAngleDeg(0);
       setAutoFixNotice(null);
       setShowFiltersPanel(false);
-      if (rotated) {
+      if (rotated && (settings.autoOcrOnLoad || activePage.regions.length > 0)) {
         notify('Açı ve filtre uygulandı, metinler yeniden taranıyor...');
         runOcrForPage(nextUrl, activePage.index);
+      } else if (rotated) {
+        notify('Açı ve filtre uygulandı.');
       } else {
         notify('Filtre ve efektler uygulandı.');
       }
@@ -1407,13 +1435,18 @@ export default function App() {
         originalDataUrl: origUrl,
         regions: []
       }));
+      const shouldReOcr = settings.autoOcrOnLoad || activePage.regions.length > 0;
       setAutoFixNotice(null);
-      notify(
-        axis === 'h'
-          ? 'Belge yatay çevrildi, metinler yeniden taranıyor...'
-          : 'Belge dikey çevrildi, metinler yeniden taranıyor...'
-      );
-      runOcrForPage(res.dataUrl, activePage.index);
+      if (shouldReOcr) {
+        notify(
+          axis === 'h'
+            ? 'Belge yatay çevrildi, metinler yeniden taranıyor...'
+            : 'Belge dikey çevrildi, metinler yeniden taranıyor...'
+        );
+        runOcrForPage(res.dataUrl, activePage.index);
+      } else {
+        notify(axis === 'h' ? 'Belge yatay çevrildi.' : 'Belge dikey çevrildi.');
+      }
     } catch {
       notify('Çevirme başarısız oldu.', 'error');
     } finally {
@@ -1472,12 +1505,21 @@ export default function App() {
         appliedDataUrl: res.dataUrl,
         cropped: res.cropped
       });
-      notify(
-        res.cropped
-          ? 'Belge kırpıldı, temizlendi ve metinler yeniden taranıyor...'
-          : 'Belge temizlendi ve netleştirildi, metinler yeniden taranıyor...'
-      );
-      runOcrForPage(res.dataUrl, activePage.index);
+      const shouldReOcr = settings.autoOcrOnLoad || activePage.regions.length > 0;
+      if (shouldReOcr) {
+        notify(
+          res.cropped
+            ? 'Belge kırpıldı, temizlendi ve metinler yeniden taranıyor...'
+            : 'Belge temizlendi ve netleştirildi, metinler yeniden taranıyor...'
+        );
+        runOcrForPage(res.dataUrl, activePage.index);
+      } else {
+        notify(
+          res.cropped
+            ? 'Belge kırpıldı ve temizlendi.'
+            : 'Belge temizlendi ve netleştirildi.'
+        );
+      }
     } catch {
       notify('Otomatik düzeltme sırasında hata oluştu.', 'error');
     } finally {
@@ -1813,7 +1855,7 @@ export default function App() {
       const firstIdx = doc.pages.length;
       appendPagesToDoc(added, firstIdx);
       notify(`${added.length} sayfa eklendi.`);
-      if (added[0].regions.length === 0) {
+      if (settings.autoOcrOnLoad && added[0].regions.length === 0) {
         runOcrForPage(added[0].currentDataUrl, firstIdx);
       }
     } catch (err) {
@@ -1878,7 +1920,9 @@ export default function App() {
       const pages = await dataUrlsToPages([dataUrl]);
       const firstIdx = doc.pages.length;
       appendPagesToDoc(pages, firstIdx);
-      runOcrForPage(pages[0].currentDataUrl, firstIdx);
+      if (settings.autoOcrOnLoad) {
+        runOcrForPage(pages[0].currentDataUrl, firstIdx);
+      }
       return;
     }
     const isPng = dataUrl.startsWith('data:image/png') || name.toLowerCase().endsWith('.png');
@@ -1912,7 +1956,9 @@ export default function App() {
         const firstIdx = doc.pages.length;
         appendPagesToDoc(pages, firstIdx);
         notify(`${pages.length} sayfa eklendi.`);
-        runOcrForPage(pages[0].currentDataUrl, firstIdx);
+        if (settings.autoOcrOnLoad) {
+          runOcrForPage(pages[0].currentDataUrl, firstIdx);
+        }
         return;
       }
       const newDoc: ActiveDocument = {
@@ -1927,7 +1973,9 @@ export default function App() {
       };
       setDoc(newDoc);
       resetEditorForNewDoc();
-      runOcrForPage(newDoc.pages[0].currentDataUrl, 0);
+      if (settings.autoOcrOnLoad) {
+        runOcrForPage(newDoc.pages[0].currentDataUrl, 0);
+      }
     } catch {
       notify('Çekilen sayfalar işlenemedi.', 'error');
     }
@@ -1956,7 +2004,9 @@ export default function App() {
       const targetIdx = doc.pages.length;
       appendPagesToDoc([newPage], targetIdx);
       notify('İki sayfa tek A4 sayfasında birleştirildi ve eklendi.');
-      runOcrForPage(newPage.currentDataUrl, targetIdx);
+      if (settings.autoOcrOnLoad) {
+        runOcrForPage(newPage.currentDataUrl, targetIdx);
+      }
     } catch {
       notify('A4 birleştirme başarısız oldu.', 'error');
     } finally {
@@ -1993,8 +2043,11 @@ export default function App() {
       setRedoStack([]);
       setIsDirty(true);
       notify(`${nextPages.length} sayfanın tamamı otomatik düzeltildi.`);
+      const activeHadRegions = (doc.pages[doc.activePageIndex]?.regions.length ?? 0) > 0;
       const active = nextPages[doc.activePageIndex];
-      if (active) runOcrForPage(active.currentDataUrl, doc.activePageIndex);
+      if (active && (settings.autoOcrOnLoad || activeHadRegions)) {
+        runOcrForPage(active.currentDataUrl, doc.activePageIndex);
+      }
     } catch {
       notify('Toplu otomatik düzeltme sırasında hata oluştu.', 'error');
     } finally {
@@ -3042,7 +3095,11 @@ export default function App() {
   useEffect(() => {
     if (settingsOpen || !doc || !activePage || ocrLoading) return;
     const key = `${settings.ocrLanguage}|${settings.ocrGranularity}`;
-    if (lastOcrKeyRef.current && lastOcrKeyRef.current !== key) {
+    if (
+      lastOcrKeyRef.current &&
+      lastOcrKeyRef.current !== key &&
+      (settings.autoOcrOnLoad || activePage.regions.length > 0)
+    ) {
       notify('OCR ayarı değişti, sayfa yeniden taranıyor...');
       runOcrForPage(activePage.currentDataUrl, activePage.index);
     }
@@ -3123,7 +3180,7 @@ export default function App() {
     setToolMode('select');
     setAngleDeg(0);
     const targetPage = doc.pages[nextIndex];
-    if (targetPage && targetPage.regions.length === 0 && !ocrLoading) {
+    if (settings.autoOcrOnLoad && targetPage && targetPage.regions.length === 0 && !ocrLoading) {
       runOcrForPage(targetPage.currentDataUrl, nextIndex);
     }
   };
@@ -3180,7 +3237,9 @@ export default function App() {
                 const firstIdx = doc.pages.length;
                 appendPagesToDoc(pages, firstIdx);
                 notify('Kamera fotoğrafı yeni sayfa olarak eklendi.');
-                runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                if (settings.autoOcrOnLoad) {
+                  runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                }
               } catch {
                 notify('Kamera fotoğrafı eklenemedi.', 'error');
               }
@@ -3207,7 +3266,9 @@ export default function App() {
                 const firstIdx = doc.pages.length;
                 appendPagesToDoc(pages, firstIdx);
                 notify('Kamera fotoğrafı yeni sayfa olarak eklendi.');
-                runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                if (settings.autoOcrOnLoad) {
+                  runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                }
               } catch {
                 notify('Kamera fotoğrafı eklenemedi.', 'error');
               }
@@ -3254,7 +3315,9 @@ export default function App() {
                 const firstIdx = doc.pages.length;
                 appendPagesToDoc(pages, firstIdx);
                 notify('Kamera fotoğrafı temizlenip yeni sayfa olarak eklendi.');
-                runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                if (settings.autoOcrOnLoad) {
+                  runOcrForPage(pages[0].currentDataUrl, firstIdx);
+                }
               } else {
                 const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
                 await openImageDataUrl(
@@ -3933,7 +3996,10 @@ export default function App() {
                 <button
                   type="button"
                   disabled={ocrLoading || actionBusy}
-                  onClick={() => setAutoMenuOpen((v) => !v)}
+                  onClick={() => {
+                    setOcrMenuOpen(false);
+                    setAutoMenuOpen((v) => !v);
+                  }}
                   className="px-1.5 py-2 rounded-r-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition disabled:opacity-45"
                   aria-label="Otomatik düzeltme modu"
                   title="Mod seç: Renkli / Siyah-Beyaz / Gölge Sil / Adaptif"
@@ -3942,15 +4008,35 @@ export default function App() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={ocrLoading}
-                onClick={() => runOcrForPage(activePage.currentDataUrl, activePage.index)}
-                className={dockBtn(false)}
-              >
-                <ScanText className="w-4 h-4" />
-                <span>{t('scanText')}</span>
-              </button>
+              <div className="shrink-0 flex items-center rounded-lg border border-transparent hover:border-[var(--border-subtle)] transition">
+                <button
+                  type="button"
+                  disabled={ocrLoading}
+                  onClick={() => {
+                    setOcrMenuOpen(false);
+                    runOcrForPage(activePage.currentDataUrl, activePage.index);
+                  }}
+                  className="flex flex-col sm:flex-row items-center gap-1 sm:gap-1.5 pl-3 pr-1.5 py-1.5 rounded-l-lg text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] text-[11px] sm:text-xs font-medium transition disabled:opacity-45"
+                  title={t('scanText')}
+                >
+                  <ScanText className="w-4 h-4" />
+                  <span>{t('scanText')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={ocrLoading}
+                  onClick={() => {
+                    setAutoMenuOpen(false);
+                    setOcrMenuOpen((v) => !v);
+                  }}
+                  className="px-1.5 py-2 rounded-r-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] transition disabled:opacity-45"
+                  aria-label={t('ocrMenuLabel')}
+                  aria-expanded={ocrMenuOpen}
+                  title={t('ocrMenuLabel')}
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -4209,6 +4295,79 @@ export default function App() {
                       <p className="text-[11px] text-[var(--ink-muted)]">{m.desc}</p>
                     </button>
                   ))}
+                </div>
+              </>
+            )}
+
+            {ocrMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setOcrMenuOpen(false)}
+                />
+                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-72 p-1.5 rounded-xl bg-[var(--surface-panel)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] animate-sheet-in">
+                  <button
+                    type="button"
+                    disabled={ocrLoading}
+                    onClick={() => {
+                      setOcrMenuOpen(false);
+                      runOcrForPage(activePage.currentDataUrl, activePage.index);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--surface-hover)] transition disabled:opacity-45"
+                  >
+                    <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                      {t('ocrScanCurrentPage')}
+                    </p>
+                    <p className="text-[11px] text-[var(--ink-muted)]">
+                      {t('ocrScanCurrentPageDesc')}
+                    </p>
+                  </button>
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={settings.autoOcrOnLoad}
+                    onClick={() => {
+                      const next = !settings.autoOcrOnLoad;
+                      setSettings((prev) => ({ ...prev, autoOcrOnLoad: next }));
+                      notify(
+                        lang === 'en'
+                          ? next
+                            ? 'Auto OCR enabled for newly opened documents.'
+                            : 'Auto OCR disabled. Use “Scan OCR” when needed.'
+                          : next
+                          ? 'Otomatik metin tanıma açıldı.'
+                          : 'Otomatik metin tanıma kapatıldı. Gerektiğinde “Metin Tara” kullanabilirsiniz.'
+                      );
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-lg transition ${
+                      settings.autoOcrOnLoad
+                        ? 'bg-[var(--surface-hover-strong)]'
+                        : 'hover:bg-[var(--surface-hover)]'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-[var(--ink-primary)] flex items-center justify-between gap-2">
+                      <span>{t('autoOcrAuto')}</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                          settings.autoOcrOnLoad
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-[var(--surface-hover-strong)] text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {settings.autoOcrOnLoad
+                          ? lang === 'en'
+                            ? 'On'
+                            : 'Açık'
+                          : lang === 'en'
+                          ? 'Off'
+                          : 'Kapalı'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                      {t('ocrAutoToggleDesc')}
+                    </p>
+                  </button>
                 </div>
               </>
             )}

@@ -241,6 +241,7 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   uiLanguage: UiLanguage;
   autoScanMode: AutoScanMode;
+  autoOcrOnLoad: boolean;
   ocrLanguage: OcrLanguage;
   ocrGranularity: 'line' | 'word';
   storageFolderName: string | null;

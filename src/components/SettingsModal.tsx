@@ -182,6 +182,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* Auto OCR on Load */}
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
+              {settings.uiLanguage === 'en'
+                ? 'Text Recognition (OCR) on Open'
+                : 'Belge Açınca Metin Tanıma (OCR)'}
+            </h4>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, autoOcrOnLoad: false })}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  !settings.autoOcrOnLoad
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                {settings.uiLanguage === 'en' ? 'On Demand (Fast)' : 'İsteğe Bağlı (Hızlı)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, autoOcrOnLoad: true })}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium transition ${
+                  settings.autoOcrOnLoad
+                    ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                {settings.uiLanguage === 'en' ? 'Auto-Scan OCR' : 'Otomatik Tara'}
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
+              {settings.uiLanguage === 'en'
+                ? 'On-demand mode displays photos and PDFs immediately; use “Scan OCR” in the toolbar whenever needed.'
+                : 'İsteğe bağlı modda fotoğraf ve PDF’ler anında açılır; gerektiğinde alt menüdeki “Metin Tara” ile tarayabilirsiniz.'}
+            </p>
+          </div>
+
           {/* Selection Granularity */}
           <div className="space-y-2.5">
             <h4 className="text-xs font-medium text-[var(--ink-secondary)]">
