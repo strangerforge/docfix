@@ -41,7 +41,7 @@ Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesserac
 - **%100 Çevrimdışı Çekirdek, TR / EN Dil & Açık / Koyu Tema:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, ofis için Açık veya Koyu modu seçin; tüm OCR (`eng` + `tur`), görüntü işleme ve PDF adımları tarayıcıda yerel çalışır.
 - **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** Kelime bazlı OCR ve doğal PDF metin kutularını satır bazında birleştirerek **TR ve uluslararası IBAN (Mod-97 + OCR karakter toleransı)**, **T.C. Kimlik No (bitişik, boşluklu, form kutucuklu ve etiketli)**, **kredi/banka kartı (Luhn)**, **telefon**, **e-posta** ve **araç plakalarını** otomatik bulur; çok kutulu veya kısmi satır eşleşmelerini karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
 - **Filigran & Düzenlenebilir Nesne Katmanları:** Tarihli çapraz güvenlik filigranları, **kağıttan çekilip şeffaf çıkarılmış ıslak imzalar**, hazır kaşeler, **hızlı form doldurma profilleri**, QR kodları ve işaretlemeler dışa aktarılana kadar **taşınabilir, boyutlandırılabilir ve gizlenebilir katmanlar** olarak yönetilir.
-- **Adaptif Gölge Temizleme & Cihaz İçi Netleştirme:** İntegral görüntü tabanlı lokal aydınlatma düzeltmesi sarı ışık ve telefon gölgelerini berrak beyaza çevirir; **2× metin süper-çözünürlük**, **gürültü temizleme**, opsiyonel yerel `.onnx` dosya yuvası ve **Öncesi / Sonrası kaydırma perdesi** içerir.
+- **Stüdyo Kalitesinde Otomatik Tarama & Tam Sensörlü Mobil Kamera:** Tek geçişli **Catmull-Rom bicubic** perspektif ve dış kenar simetri düzeltme, **morfolojik kapanış** ile gölge ve katlama bandı temizliği, `4×4` kâğıt beyaz dengesi, canlı mavi/kırmızı mürekkep koruma, yırtık kenar temizliği, donanımsal **`ImageCapture.takePhoto()`** mobil kamera çekimi, **2× metin süper-çözünürlük**, **gürültü temizleme** ve **Öncesi / Sonrası kaydırma perdesi** içerir.
 - **Eksiksiz PDF & Toplu İşlem Akışı:** **Şifreli PDF'leri** yerelde açın, birden fazla PDF/fotoğrafı birleştirin, **sayfa aralığı (`1-3, 7`) ile ayrı PDF ayırın**, ön-arka A4 birleştirin, **sayfa numarası ve tarih alt bilgisi** ekleyin, `< 2 MB` / `< 5 MB` boyut hedefi seçin veya **Toplu İşlem** ile 30 fotoğrafı tek seferde tarayıp PDF yapın.
 - **Metin / Office Dışa Aktarma, QR Araçları & İşletim Sistemi Entegrasyonu:** OCR metinlerini **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`** veya Excel uyumlu **TSV / `.csv`** olarak dışa aktarın; belgedeki QR/barkodları yerelde okuyun, gizleyin veya yeni QR ekleyin; **A4 / A5 / Kimlik / 1:1 / Fiş** şablonlarıyla kırpın ve **A4'e Sığdır** kullanın; **Windows / macOS "Birlikte Aç → DocFix"** (`file_handlers`), **Seri Çok Sayfalı Kamera Tarama**, `Space+Sürükle` pan, `Ctrl+Tekerlek` zoom ve kısayol kılavuzu (`?`) ile hız kazanın.
 
@@ -75,7 +75,7 @@ docfix/
 ├── src/
 │   ├── i18n/                    # Çift dilli TR / EN arayüz çevirileri
 │   ├── engine/
-│   │   ├── autoScan.ts          # Köşe tespiti, perspektif, adaptif gölge temizleme & A4 sığdırma
+│   │   ├── autoScan.ts          # Tek geçişli bicubic perspektif, simetri, morfolojik gölge temizleme & A4 sığdırma
 │   │   ├── localEnhance.ts      # 2x metin netleştirme, gürültü temizleme & yerel ONNX doğrulama
 │   │   ├── piiDetector.ts       # Doğrulamalı PII tarayıcı (T.C., IBAN, Luhn, tel, e-posta, plaka)
 │   │   ├── watermark.ts         # Tekrarlı / merkez çapraz güvenlik filigran motoru
@@ -91,7 +91,7 @@ docfix/
 │   │   ├── ocr.ts               # Çevrimdışı Tesseract.js WASM OCR (EN/TR) + siyah kenarlık ön-işlemi
 │   │   ├── pdfHandler.ts        # Yerel PDF metin katmanı, şifreli PDF açma, birleştirme/ayırma & dışa aktarma
 │   │   ├── textRenderer.ts      # Stil uyumlu metin yerleşimi ve çizimi
-│   │   └── __tests__/           # Çekirdek, motor, PII, tablo, XLSX, DOCX & PDF metin katmanı testleri (35 test)
+│   │   └── __tests__/           # Çekirdek, motor, PII, tarama, tablo, XLSX, DOCX & PDF testleri (36 test)
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
 │   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim ve güvenlik testleri (35/35)
+npm test          # Vitest birim ve güvenlik testleri (36/36)
 npm run build     # Üretim PWA derlemesi
 ```
 
