@@ -2320,14 +2320,14 @@ function normalizeIlluminationAndScan(
         const rel = lum / localBg;
 
         let outVal: number;
-        if (rel >= 0.875) {
+        if (rel >= 0.89) {
           outVal = 255;
-        } else if (rel <= 0.44) {
-          outVal = Math.max(0, (rel / 0.44) * 10);
+        } else if (rel <= 0.55) {
+          outVal = 0;
         } else {
-          const t = (rel - 0.44) / (0.875 - 0.44);
+          const t = (rel - 0.55) / (0.89 - 0.55);
           const s = t * t * (3 - 2 * t);
-          outVal = 10 + Math.pow(s, 1.65) * 245;
+          outVal = Math.pow(s, 1.95) * 255;
         }
         normLum[row + x] = outVal;
       }
@@ -2509,8 +2509,8 @@ function normalizeIlluminationAndScan(
         const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
         let sl = c + sd3 * 0.85 + sd5 * 0.32;
 
-        // Gently open narrow bright gaps trapped between parallel dark strokes without causing moire breaks
-        if (c >= 0.48 && c < 0.88) {
+        // Gently open narrow bright gaps trapped between parallel dark strokes without thinning dark letter stems
+        if (c >= 0.56 && c < 0.88) {
           const hLeftMin = Math.min(denL[i - 1], denL[i - 2], denL[i - 3]);
           const hRightMin = Math.min(denL[i + 1], denL[i + 2], denL[i + 3]);
           const hRidge = Math.min(c - hLeftMin, c - hRightMin);
@@ -2533,18 +2533,18 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Balanced adaptive black-point (deepens faint camera text cleanly while staying idempotent
-    // on already crisp scans so strokes never bloat and commas/periods stay solid)
-    let blackPt = 0.48;
+    // Print-ready adaptive black-point: drives camera text and thin table borders to solid #000000
+    // for laser-grade printout quality while staying controlled on already high-contrast scans
+    let blackPt = 0.53;
     if (inkSamples.length >= 40) {
       inkSamples.sort((a, b) => a - b);
-      const inkP25 = inkSamples[Math.floor(inkSamples.length * 0.25)] ?? 0.45;
-      blackPt = Math.max(0.38, Math.min(0.54, inkP25 * 0.6 + 0.14));
+      const inkP25 = inkSamples[Math.floor(inkSamples.length * 0.25)] ?? 0.48;
+      blackPt = Math.max(0.45, Math.min(0.6, inkP25 * 0.64 + 0.19));
     }
-    const whitePt = 0.87;
+    const whitePt = 0.875;
     const invSpan = 1 / Math.max(0.15, whitePt - blackPt);
 
-    // Pass 3: Crisp anti-aliased scanner sigmoid + genuine chromatic ink preservation
+    // Pass 3: Deep print-ready anti-aliased scanner curve + genuine chromatic ink preservation
     for (let i = 0; i < total; i++) {
       const nr = relR[i];
       const ng = relG[i];
@@ -2557,7 +2557,7 @@ function normalizeIlluminationAndScan(
       const oIdx = i * 3;
 
       if (
-        (sl >= 0.865 && relChroma < 0.1) ||
+        (sl >= 0.87 && relChroma < 0.1) ||
         (sl >= 0.9 && relChroma < 0.24)
       ) {
         outRGB[oIdx] = 255;
@@ -2566,30 +2566,33 @@ function normalizeIlluminationAndScan(
       } else {
         let targetLum: number;
         if (sl <= blackPt) {
-          targetLum = Math.max(0, (sl / blackPt) * 4);
+          targetLum = 0;
         } else if (sl >= whitePt) {
           targetLum = 255;
         } else {
           const t = (sl - blackPt) * invSpan;
           const s = t * t * (3 - 2 * t);
-          targetLum = 4 + Math.pow(s, 1.65) * 251;
+          targetLum = Math.pow(s, 1.92) * 255;
         }
 
         const lumInkGate =
-          sl >= 0.865 ? 0 : sl <= 0.77 ? 1 : (0.865 - sl) / (0.865 - 0.77);
-        if (lumInkGate <= 0 || relChroma <= 0.115 || relSat <= 0.27) {
+          sl >= 0.88 ? 0 : sl <= 0.78 ? 1 : (0.88 - sl) / (0.88 - 0.78);
+        // Reject warm yellow/brown lighting glare on black printed ink while preserving vivid blue/red inks
+        const isWarmBlackCast =
+          nr >= ng && ng >= nb && nr - ng < relChroma * 0.62 && relSat < 0.48;
+        if (isWarmBlackCast || lumInkGate <= 0 || relChroma <= 0.1 || relSat <= 0.24) {
           outRGB[oIdx] = targetLum;
           outRGB[oIdx + 1] = targetLum;
           outRGB[oIdx + 2] = targetLum;
         } else {
-          const ct = Math.min(1, (relChroma - 0.115) / (0.2 - 0.115));
-          const st = Math.min(1, (relSat - 0.27) / (0.4 - 0.27));
+          const ct = Math.min(1, (relChroma - 0.1) / (0.19 - 0.1));
+          const st = Math.min(1, (relSat - 0.24) / (0.38 - 0.24));
           const colorWeight =
             ct * ct * (3 - 2 * ct) * (st * st * (3 - 2 * st)) * lumInkGate;
           const curLum = relL[i] * 255;
           const inkDark =
-            sl >= 0.89 ? 255 : Math.pow(Math.max(0, sl / 0.89), 1.55) * 255;
-          const chromaBoost = 1.65;
+            sl >= 0.88 ? 255 : Math.pow(Math.max(0, sl / 0.88), 1.55) * 255;
+          const chromaBoost = 1.75;
           const colR = Math.max(
             0,
             Math.min(255, inkDark + (nr * 255 - curLum) * chromaBoost)
