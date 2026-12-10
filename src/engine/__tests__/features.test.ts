@@ -6,7 +6,8 @@ import {
   isValidTcKimlik,
   isValidTrIban
 } from '../piiDetector';
-import { parsePageRange } from '../pdfHandler';
+import { extractNativePdfTextRegions, parsePageRange } from '../pdfHandler';
+import { eraseDarkTableGridLines } from '../ocr';
 import {
   detectTableGridFromImageData,
   extractTableFromPage,
@@ -404,5 +405,99 @@ describe('DocFix v2 feature engines', () => {
     expect(docxText).toContain('<w:br w:type="page"/>');
     expect(docxText).toContain('ZEKİ TİTİZ MASRAFLAR');
     expect(docxText).toContain('İkinci sayfa &lt;not&gt;');
+  });
+
+  it('extracts native PDF text layers accurately, erases dark OCR grid borders, and detects compact A4 & 1-col tables', () => {
+    // 1. Native PDF text layer extraction (simulating pdfjs viewport transform [2, 0, 0, -2, 0, 1684])
+    const vpTransform = [2, 0, 0, -2, 0, 1684];
+    const regions = extractNativePdfTextRegions(
+      [
+        { str: 'Alıcı Adı', transform: [11, 0, 0, 11, 53, 776], width: 45, height: 11 },
+        { str: 'Soyadı', transform: [11, 0, 0, 11, 100, 776], width: 35, height: 11 },
+        { str: 'IBAN', transform: [11, 0, 0, 11, 271, 776], width: 24, height: 11 },
+        { str: 'Tutar', transform: [11, 0, 0, 11, 443, 776], width: 26, height: 11 },
+        { str: 'ÖRNEK A.Ş.', transform: [11, 0, 0, 11, 53, 761], width: 62, height: 11 },
+        { str: 'TR00 0000 0000 0000 0000 0000 00', transform: [11, 0, 0, 11, 271, 761], width: 160, height: 11 },
+        { str: '₺1.250,00', transform: [11, 0, 0, 11, 443, 761], width: 48, height: 11 }
+      ],
+      vpTransform,
+      2,
+      0
+    );
+    expect(regions.map((r) => r.text)).toEqual([
+      'Alıcı Adı Soyadı',
+      'IBAN',
+      'Tutar',
+      'ÖRNEK A.Ş.',
+      'TR00 0000 0000 0000 0000 0000 00',
+      '₺1.250,00'
+    ]);
+
+    // 2. Compact 1-col bordered table at top of a tall A4 page with distant footer
+    const width = 400;
+    const height = 700;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    rgba.fill(255);
+    const drawPx = (x: number, y: number) => {
+      const i = (y * width + x) * 4;
+      rgba[i] = 0;
+      rgba[i + 1] = 0;
+      rgba[i + 2] = 0;
+      rgba[i + 3] = 255;
+    };
+    // 3 horizontal borders (y=40, 70, 100) and 2 vertical borders (x=30, 300)
+    for (const y of [40, 70, 100]) {
+      for (let x = 30; x <= 300; x++) drawPx(x, y);
+    }
+    for (const x of [30, 300]) {
+      for (let y = 40; y <= 100; y++) drawPx(x, y);
+    }
+    // Small dark glyph inside cell (x=60..66, y=50..62)
+    for (let y = 50; y <= 62; y++) {
+      for (let x = 60; x <= 64; x++) drawPx(x, y);
+    }
+
+    const a4Grid = detectTableGridFromImageData(rgba, width, height, {
+      left: 35,
+      top: 45,
+      right: 380,
+      bottom: 680 // distant footer!
+    });
+    expect(a4Grid.horizontalLines.length).toBeGreaterThanOrEqual(3);
+    expect(a4Grid.verticalLines.length).toBeGreaterThanOrEqual(2);
+
+    const oneColPage: DocumentPage = {
+      index: 1,
+      originalDataUrl: '',
+      currentDataUrl: '',
+      width,
+      height,
+      regions: [
+        { id: 'c1', text: 'Açıklama', bbox: { x: 40, y: 48, width: 70, height: 14 }, confidence: 100, source: 'ocr' },
+        { id: 'c2', text: 'FATURA ÖDEMESİ', bbox: { x: 40, y: 78, width: 130, height: 14 }, confidence: 100, source: 'ocr' },
+        { id: 'ft', text: 'Hizmete Özel', bbox: { x: 290, y: 650, width: 90, height: 14 }, confidence: 100, source: 'ocr' }
+      ]
+    };
+
+    const excelOneCol = extractTableFromPage(oneColPage, a4Grid, 'tables-only');
+    expect(excelOneCol.rows).toEqual([['Açıklama'], ['FATURA ÖDEMESİ']]);
+
+    const wordOneCol = extractWordPage(oneColPage, a4Grid, true);
+    expect(wordOneCol.blocks[0]).toMatchObject({
+      kind: 'table',
+      rows: [['Açıklama'], ['FATURA ÖDEMESİ']]
+    });
+    expect(wordOneCol.blocks[1]).toMatchObject({
+      kind: 'paragraph',
+      align: 'right',
+      text: 'Hizmete Özel'
+    });
+
+    // 3. OCR dark grid erasure removes long borders while keeping interior text stroke dark
+    const copy = new Uint8ClampedArray(rgba);
+    expect(eraseDarkTableGridLines(copy, width, height)).toBe(true);
+    expect(copy[(40 * width + 150) * 4]).toBe(255); // horizontal border erased
+    expect(copy[(70 * width + 30) * 4]).toBe(255); // vertical border erased
+    expect(copy[(56 * width + 62) * 4]).toBe(0); // interior text preserved
   });
 });

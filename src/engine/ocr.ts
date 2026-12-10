@@ -1,5 +1,6 @@
 import { createWorker, OEM, Worker } from 'tesseract.js';
 import { OcrLanguage, TextRegion } from '../types';
+import { loadImage } from './filters';
 
 export interface OcrProgress {
   status: string;
@@ -57,6 +58,184 @@ async function getWorker(lang: OcrLanguage): Promise<Worker> {
 }
 
 /**
+ * Erases long, thin dark horizontal/vertical table borders in-place on an RGBA buffer
+ * solely for OCR preprocessing. Solid black rectangular table grids cause Tesseract's
+ * layout analyzer to classify entire tables as non-text graphics and skip cell text.
+ * Returns true if a grid was detected and stripped.
+ */
+export function eraseDarkTableGridLines(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): boolean {
+  if (width < 80 || height < 80 || rgba.length < width * height * 4) {
+    return false;
+  }
+
+  const dark = new Uint8Array(width * height);
+  for (let i = 0; i < width * height; i++) {
+    const o = i * 4;
+    const lum = 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
+    if (lum < 145) dark[i] = 1;
+  }
+
+  const minHRun = Math.max(70, Math.round(width * 0.14));
+  const minVRun = Math.max(55, Math.round(height * 0.06));
+  const maxGap = 2;
+
+  const hMask = new Uint8Array(width * height);
+  let hLineRows = 0;
+
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    let x = 0;
+    let rowHit = false;
+    while (x < width) {
+      if (!dark[rowOff + x]) {
+        x++;
+        continue;
+      }
+      const start = x;
+      let gap = 0;
+      let end = x;
+      while (x < width) {
+        if (dark[rowOff + x]) {
+          end = x;
+          gap = 0;
+        } else {
+          gap++;
+          if (gap > maxGap) break;
+        }
+        x++;
+      }
+      if (end - start + 1 >= minHRun) {
+        rowHit = true;
+        for (let k = start; k <= end; k++) {
+          hMask[rowOff + k] = 1;
+        }
+      }
+    }
+    if (rowHit) hLineRows++;
+  }
+
+  const vMask = new Uint8Array(width * height);
+  let vLineCols = 0;
+
+  for (let x = 1; x < width - 1; x++) {
+    let y = 0;
+    let colHit = false;
+    while (y < height) {
+      if (!dark[y * width + x]) {
+        y++;
+        continue;
+      }
+      const start = y;
+      let gap = 0;
+      let end = y;
+      while (y < height) {
+        if (dark[y * width + x]) {
+          end = y;
+          gap = 0;
+        } else {
+          gap++;
+          if (gap > maxGap) break;
+        }
+        y++;
+      }
+      if (end - start + 1 >= minVRun) {
+        colHit = true;
+        for (let k = start; k <= end; k++) {
+          vMask[k * width + x] = 1;
+        }
+      }
+    }
+    if (colHit) vLineCols++;
+  }
+
+  // Only erase when both horizontal and vertical table borders are present
+  if (hLineRows < 2 || vLineCols < 2) {
+    return false;
+  }
+
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = rowOff + x;
+      const isH = hMask[idx] === 1;
+      const isV = vMask[idx] === 1;
+      if (!isH && !isV) continue;
+
+      // Preserve genuine letter strokes crossing a border unless both borders intersect
+      if (isH && !isV) {
+        const aboveDark = y >= 4 && dark[(y - 4) * width + x] === 1;
+        const belowDark = y + 4 < height && dark[(y + 4) * width + x] === 1;
+        if (aboveDark && belowDark) continue;
+      } else if (isV && !isH) {
+        const leftDark = x >= 4 && dark[rowOff + x - 4] === 1;
+        const rightDark = x + 4 < width && dark[rowOff + x + 4] === 1;
+        if (leftDark && rightDark) continue;
+      }
+
+      const o = idx * 4;
+      rgba[o] = 255;
+      rgba[o + 1] = 255;
+      rgba[o + 2] = 255;
+      // Also soften 1px anti-aliased fringe along horizontal/vertical borders
+      if (isH) {
+        for (const dy of [-1, 1]) {
+          const ni = (y + dy) * width + x;
+          if (!dark[ni]) {
+            const no = ni * 4;
+            rgba[no] = 255;
+            rgba[no + 1] = 255;
+            rgba[no + 2] = 255;
+          }
+        }
+      }
+      if (isV) {
+        for (const dx of [-1, 1]) {
+          const ni = rowOff + x + dx;
+          if (!dark[ni]) {
+            const no = ni * 4;
+            rgba[no] = 255;
+            rgba[no + 1] = 255;
+            rgba[no + 2] = 255;
+          }
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+async function prepareImageForOcr(imageDataUrl: string): Promise<string> {
+  if (typeof document === 'undefined') return imageDataUrl;
+  try {
+    const img = await loadImage(imageDataUrl);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w < 80 || h < 80) return imageDataUrl;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return imageDataUrl;
+
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const modified = eraseDarkTableGridLines(imgData.data, w, h);
+    if (!modified) return imageDataUrl;
+
+    ctx.putImageData(imgData, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return imageDataUrl;
+  }
+}
+
+/**
  * Runs 100% on-device offline OCR (Turkish & English only) on a data URL
  * and returns clickable TextRegion boxes at either line or word granularity.
  * Serializes concurrent calls to prevent singleton worker race conditions.
@@ -70,9 +249,10 @@ export function runLocalOcr(
   const job = ocrQueue.then(async () => {
     activeProgressCb = onProgress;
     const worker = await getWorker(lang);
+    const ocrInputUrl = await prepareImageForOcr(imageDataUrl);
 
     const result = await worker.recognize(
-      imageDataUrl,
+      ocrInputUrl,
       {},
       { blocks: true, text: true }
     );

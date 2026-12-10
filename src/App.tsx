@@ -698,7 +698,20 @@ export default function App() {
         setIsDirty(false);
 
         setOcrLoading(false);
-        runOcrForPage(pages[0].currentDataUrl, 0);
+        if (pages[0].regions.length > 0) {
+          // Digital PDF already yielded exact native vector text layers for all pages
+          setShowBoxes(true);
+          const totalNative = pages.reduce((acc, p) => acc + p.regions.length, 0);
+          notify(`${totalNative} metin bloğu PDF içinden doğrudan okundu.`);
+          if (pendingConvertTargetRef.current) {
+            const target = pendingConvertTargetRef.current;
+            pendingConvertTargetRef.current = null;
+            if (target === 'excel') setExcelModalOpen(true);
+            else if (target === 'word') setWordModalOpen(true);
+          }
+        } else {
+          runOcrForPage(pages[0].currentDataUrl, 0);
+        }
       } catch (err) {
         setOcrLoading(false);
         if (err instanceof PdfPasswordRequiredError) {
@@ -1764,7 +1777,9 @@ export default function App() {
       const firstIdx = doc.pages.length;
       appendPagesToDoc(added, firstIdx);
       notify(`${added.length} sayfa eklendi.`);
-      runOcrForPage(added[0].currentDataUrl, firstIdx);
+      if (added[0].regions.length === 0) {
+        runOcrForPage(added[0].currentDataUrl, firstIdx);
+      }
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'Sayfa eklenemedi.',

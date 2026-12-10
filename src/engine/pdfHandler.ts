@@ -1,7 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { DocumentPage, PdfExportQuality, PdfExportSettings } from '../types';
+import { DocumentPage, PdfExportQuality, PdfExportSettings, TextRegion } from '../types';
 import { loadImage } from './filters';
 import { flattenPageDataUrl } from './layers';
 
@@ -45,9 +45,139 @@ export function parsePageRange(input: string, maxPages: number): number[] {
   return Array.from(result).sort((a, b) => a - b);
 }
 
+export interface PdfTextItemLike {
+  str: string;
+  transform: number[];
+  width: number;
+  height?: number;
+}
+
+/**
+ * Converts pdfjs-dist `getTextContent().items` into canvas-coordinate `TextRegion`s,
+ * merging kerning/word fragments on the same line while preserving table column gaps.
+ */
+export function extractNativePdfTextRegions(
+  items: PdfTextItemLike[],
+  viewportTransform: number[],
+  viewportScale: number,
+  pageIndex: number
+): TextRegion[] {
+  interface RawSpan {
+    text: string;
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    fontH: number;
+  }
+
+  const spans: RawSpan[] = [];
+  for (const item of items) {
+    if (!item || typeof item.str !== 'string') continue;
+    const text = item.str.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    if (!Array.isArray(item.transform) || item.transform.length < 6) continue;
+
+    const tx = pdfjsLib.Util.transform(viewportTransform, item.transform);
+    const fontH =
+      Math.hypot(tx[2], tx[3]) ||
+      Math.hypot(tx[0], tx[1]) ||
+      (item.height ? item.height * viewportScale : 12);
+    if (fontH < 3) continue;
+
+    const x0 = tx[4];
+    const y0 = tx[5] - fontH;
+    const width = Math.max(
+      4,
+      item.width > 0 ? item.width * viewportScale : text.length * fontH * 0.52
+    );
+    const height = Math.max(8, fontH * 1.15);
+
+    spans.push({
+      text,
+      x0,
+      y0,
+      x1: x0 + width,
+      y1: y0 + height,
+      fontH
+    });
+  }
+
+  if (spans.length === 0) return [];
+
+  // Group into horizontal lines by vertical center proximity
+  spans.sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  const lines: RawSpan[][] = [];
+  for (const s of spans) {
+    const midY = (s.y0 + s.y1) / 2;
+    let placed = false;
+    for (const line of lines) {
+      const ref = line[0];
+      const refMidY = (ref.y0 + ref.y1) / 2;
+      const tol = Math.max(5, Math.min(ref.fontH, s.fontH) * 0.5);
+      if (Math.abs(midY - refMidY) <= tol) {
+        line.push(s);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) lines.push([s]);
+  }
+
+  const regions: TextRegion[] = [];
+  let seq = 0;
+
+  for (const line of lines) {
+    line.sort((a, b) => a.x0 - b.x0);
+
+    // Merge adjacent text fragments inside the same cell/phrase while keeping columns separate
+    const merged: RawSpan[] = [];
+    for (const s of line) {
+      const prev = merged[merged.length - 1];
+      if (!prev) {
+        merged.push({ ...s });
+        continue;
+      }
+      const avgH = (prev.fontH + s.fontH) / 2;
+      const gap = s.x0 - prev.x1;
+      if (gap <= avgH * 0.65) {
+        const sep = gap <= avgH * 0.14 ? '' : ' ';
+        prev.text = `${prev.text}${sep}${s.text}`;
+        prev.x1 = Math.max(prev.x1, s.x1);
+        prev.y0 = Math.min(prev.y0, s.y0);
+        prev.y1 = Math.max(prev.y1, s.y1);
+        prev.fontH = avgH;
+      } else {
+        merged.push({ ...s });
+      }
+    }
+
+    for (const m of merged) {
+      const w = Math.round(m.x1 - m.x0);
+      const h = Math.round(m.y1 - m.y0);
+      if (w < 4 || h < 6) continue;
+      regions.push({
+        id: `pdf-txt-p${pageIndex}-${++seq}`,
+        text: m.text.trim(),
+        bbox: {
+          x: Math.max(0, Math.round(m.x0)),
+          y: Math.max(0, Math.round(m.y0)),
+          width: w,
+          height: h
+        },
+        confidence: 100,
+        source: 'ocr'
+      });
+    }
+  }
+
+  return regions;
+}
+
 /**
  * Renders every page of a user-selected PDF file into memory-efficient high-DPI
- * data URLs, supporting password-protected PDFs 100% locally.
+ * data URLs and extracts native vector text layers when present (falling back
+ * cleanly to OCR for scanned/image-only PDFs), 100% locally.
  */
 export async function loadPdfPages(
   file: File,
@@ -102,6 +232,30 @@ export async function loadPdfPages(
       viewport
     }).promise;
 
+    let nativeRegions: TextRegion[] = [];
+    try {
+      const textContent = await page.getTextContent();
+      const rawItems: PdfTextItemLike[] = [];
+      for (const it of textContent.items ?? []) {
+        if ('str' in it && Array.isArray(it.transform)) {
+          rawItems.push({
+            str: it.str,
+            transform: it.transform as number[],
+            width: it.width,
+            height: it.height
+          });
+        }
+      }
+      nativeRegions = extractNativePdfTextRegions(
+        rawItems,
+        viewport.transform,
+        viewport.scale,
+        i - 1
+      );
+    } catch {
+      nativeRegions = [];
+    }
+
     const dataUrl = canvas.toDataURL('image/jpeg', 0.93);
     page.cleanup();
 
@@ -111,7 +265,7 @@ export async function loadPdfPages(
       currentDataUrl: dataUrl,
       width: canvas.width,
       height: canvas.height,
-      regions: [],
+      regions: nativeRegions,
       layers: []
     });
   }

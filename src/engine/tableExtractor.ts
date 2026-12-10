@@ -117,7 +117,6 @@ export function detectTableGridFromImageData(
     : height;
 
   const minHRun = Math.max(40, Math.round(spanW * 0.45));
-  const minVRun = Math.max(30, Math.round(spanH * 0.4));
   const maxGap = 4;
 
   const hCandidates: Array<{
@@ -187,6 +186,19 @@ export function detectTableGridFromImageData(
     }
   }
 
+  const horizontalLines = cluster1DPositions(hCandidates, 6);
+
+  // Measure vertical minimum run against the detected table's height (not full A4 height)
+  // so compact tables at the top of a tall A4 page with a distant footer still detect all vertical borders!
+  const tableSpanH =
+    horizontalLines.length >= 2
+      ? Math.max(45, horizontalLines[horizontalLines.length - 1] - horizontalLines[0])
+      : spanH;
+  const minVRun = Math.max(
+    30,
+    Math.min(Math.round(tableSpanH * 0.55), Math.round(spanH * 0.4), 140)
+  );
+
   const vCandidates: Array<{
     pos: number;
     weight: number;
@@ -251,7 +263,6 @@ export function detectTableGridFromImageData(
     }
   }
 
-  const horizontalLines = cluster1DPositions(hCandidates, 6);
   const verticalLines = cluster1DPositions(vCandidates, 6);
 
   const bounds =

@@ -264,7 +264,7 @@ export function extractWordPage(
       }
 
       const tableData = extractTableFromPage({ ...page, regions: insideRegions }, grid);
-      if (tableData.rows.length > 0 && tableData.columnCount >= 2) {
+      if (tableData.rows.length >= 2 && tableData.columnCount >= 1) {
         blocks.push({
           id: `p${page.index}-tbl-1`,
           kind: 'table',
