@@ -28,7 +28,7 @@
 
 ## Genel Bakış
 
-**DocFix v2.2**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, **düzenlenebilir Word (`.docx`) ve Excel (`.xlsx`) belgelerine dönüştürmek**, hassas kişisel verileri sansürlemek, filigran eklemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
+**DocFix v2.3**, taranmış belge fotoğraflarını ve PDF dosyalarını **tamamen kendi cihazınızda ve internetsiz olarak** temizlemek, **düzenlenebilir Word (`.docx`) ve Excel (`.xlsx`) belgelerine dönüştürmek**, hassas kişisel verileri sansürlemek, filigran eklemek ve dışa aktarmak için geliştirilmiş bir Progressive Web App (PWA) uygulamasıdır.
 
 Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesseract.js WASM** OCR (Türkçe & İngilizce), **çevrimdışı Word (`.docx`) & Excel (`.xlsx`) dönüştürücüleri**, görsel tablo çizgisi algılamalı satır/sütun hizalama, **algoritma doğrulamalı PII tarama**, **güvenlik filigranı**, **düzenlenebilir nesne katmanları**, **adaptif gölge temizleme & 2× netleştirme**, **çevrimdışı QR/barkod araçları**, **PDF birleştirme/ayırma/şifreli PDF açma** ve **toplu işlem** özelliklerini tek çatı altında sunar.
 
@@ -38,10 +38,10 @@ Hesap oluşturma, sunucu veya bulut depolama gerektirmeden cihaz içi **Tesserac
   - **Excel'e Dönüştür (`.xlsx` / TSV / `.csv`):** Görsel yatay/dikey tablo çizgisi algılama ve boşluk projeksiyonu ile hem Satır hem Kelime OCR modlarında çok satırlı hücreleri ve sağa yaslı rakamları doğru hizalar; **Yalnızca tablolar / Tüm içerikler** seçimi, `A/B/C` sütunlu doğrudan düzenlenebilir ızgara, **Geri Al / İleri Al**, satır/sütun ekleme-silme ve çok sayfalı `.xlsx` dışa aktarma sunar.
   - **Word'e Dönüştür (`.docx`):** A4 beyaz sayfa önizlemesi (`1/N`), **dokunarak doğrudan metin ve tablo düzenleme**, canlı karakter sayacı, **Geri Al / İleri Al**, **Tablo Tanı (Açık/Kapalı)**, zengin HTML kopyalama ve çok sayfalı gerçek `.docx` dışa aktarma sağlar.
 
-- **%100 Çevrimdışı Çekirdek, TR / EN Dil & Açık / Koyu Tema:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, ofis için Açık veya Koyu modu seçin; tüm OCR (`eng` + `tur`), görüntü işleme ve PDF adımları tarayıcıda yerel çalışır.
+- **%100 Çevrimdışı Çekirdek, İsteğe Bağlı OCR & TR / EN Dil:** Arayüz dilini tek tıkla Türkçe/İngilizce arasında değiştirin, Açık/Koyu temayı seçin, yüklü sürüm ve bağlantıları **Ayarlar → Hakkında** bölümünden görün ve fotoğraf/taranmış PDF'leri **beklemeden anında** açın — metin tanıma (OCR) varsayılan olarak **isteğe bağlıdır** (**`Metin Tara ▾`** alt menüsünden veya **Ayarlar**'dan otomatik tarama açılıp kapatılabilir) ve **Tek Tek Kelime Bazlı** seçim ön tanımlıdır. Dijital PDF metin katmanları OCR beklemeden anında okunur.
 - **Akıllı Kişisel Veri (PII) Tarama & Tek Tıkla Sansürleme:** Kelime bazlı OCR ve doğal PDF metin kutularını satır bazında birleştirerek **TR ve uluslararası IBAN (Mod-97 + OCR karakter toleransı)**, **T.C. Kimlik No (bitişik, boşluklu, form kutucuklu ve etiketli)**, **kredi/banka kartı (Luhn)**, **telefon**, **e-posta** ve **araç plakalarını** otomatik bulur; çok kutulu veya kısmi satır eşleşmelerini karartma, mozaik, bulanıklaştırma veya beyazlatma ile tek tıkla sansürler.
 - **Filigran & Düzenlenebilir Nesne Katmanları:** Tarihli çapraz güvenlik filigranları, **kağıttan çekilip şeffaf çıkarılmış ıslak imzalar**, hazır kaşeler, **hızlı form doldurma profilleri**, QR kodları ve işaretlemeler dışa aktarılana kadar **taşınabilir, boyutlandırılabilir ve gizlenebilir katmanlar** olarak yönetilir.
-- **Baskı Kalitesinde Otomatik Tarama, Eğrilik Düzeltme & Flaşlı Mobil Kamera:** Tek geçişli **Catmull-Rom bicubic** perspektif, `720 px` alt-piksel 4 kenar hizalama, **doğrusal olmayan kavis düzeltme (dewarp — lens ve kâğıt eğriliğini giderir)** ve A4 oran onarımı; **ton eğrisi öncesi `3×3` bilateral gürültü azaltma**, yumuşak eşikli 2 ölçekli netleştirme, çift çizgi arası beyaz boşluk açma, izole mikro-toz temizliği, **baskıya uygun `#000000` mürekkep koyuluğu** (Renkli & Siyah-Beyaz) + sıcak ışık ayrımı ve canlı mavi/kırmızı mürekkep koruma, **morfolojik kapanış** ile gölge/katlama bandı temizliği, `4×4` kâğıt beyaz dengesi, yırtık kenar temizliği ve **ham fotoğraftan tek-geçişli yinelenebilir (idempotent) tarama** sunar. Dahili kamera; tam `4:3` çerçeve, **dokunarak odaklanma**, oran/adım korumalı **`ImageCapture.takePhoto()`** çekimi (ayrıca **Sistem Kamerası** kısayolu) ve çekim tamamlanınca, modal kapanınca, kamera çevrilince veya sekme arka plana atılınca LED'i otomatik söndüren **flaş çubuğu (`Açık` / `Kapalı` / `Otomatik` / sürekli `Açık Kal`)** içerir. **2× metin süper-çözünürlük** ve **Öncesi / Sonrası kaydırma perdesi** ile tamamlanır.
+- **Baskı Kalitesinde Otomatik Tarama, Eğrilik Düzeltme & Flaşlı Mobil Kamera:** Tek geçişli **Catmull-Rom bicubic** perspektif, `720 px` alt-piksel 4 kenar hizalama, **doğrusal olmayan kavis düzeltme (dewarp — lens ve kâğıt eğriliğini giderir)** ve A4 oran onarımı; **ton eğrisi öncesi `3×3` bilateral gürültü azaltma**, yumuşak eşikli 2 ölçekli netleştirme, çift çizgi arası beyaz boşluk açma, izole mikro-toz temizliği, **baskıya uygun `#000000` mürekkep koyuluğu** (Renkli & Siyah-Beyaz) + sıcak ışık ayrımı ve canlı mavi/kırmızı mürekkep koruma, **morfolojik kapanış** ile gölge/katlama bandı temizliği, `4×4` kâğıt beyaz dengesi, yırtık kenar temizliği ve **ham fotoğraftan tek-geçişli yinelenebilir (idempotent) tarama** sunar. Dahili kamera; tam `4:3` çerçeve, **dokunarak odaklanma**, oran/adım korumalı **`ImageCapture.takePhoto()`** çekimi (ayrıca **Sistem Kamerası** kısayolu) ve son seçilen modu kalıcı hatırlayan, **`Açık Kal`** modunda flaş patlatmadan sabit ışık altında `grabFrame()` ile çekip çekim tamamlanınca, modal kapanınca, kamera çevrilince veya sekme arka plana atılınca LED'i otomatik söndüren **flaş çubuğu (`Açık` / `Kapalı` / `Otomatik` / sürekli `Açık Kal`)** içerir. **Yazısız sadece-dosya paylaşım** (WhatsApp'ta fotoğraf altına metin eklemez), **2× metin süper-çözünürlük** ve **Öncesi / Sonrası kaydırma perdesi** ile tamamlanır.
 - **Eksiksiz PDF & Toplu İşlem Akışı:** **Şifreli PDF'leri** yerelde açın, birden fazla PDF/fotoğrafı birleştirin, **sayfa aralığı (`1-3, 7`) ile ayrı PDF ayırın**, ön-arka A4 birleştirin, **sayfa numarası ve tarih alt bilgisi** ekleyin, `< 2 MB` / `< 5 MB` boyut hedefi seçin veya **Toplu İşlem** ile 30 fotoğrafı tek seferde tarayıp PDF yapın.
 - **Metin / Office Dışa Aktarma, QR Araçları & İşletim Sistemi Entegrasyonu:** OCR metinlerini **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`** veya Excel uyumlu **TSV / `.csv`** olarak dışa aktarın; belgedeki QR/barkodları yerelde okuyun, gizleyin veya yeni QR ekleyin; **A4 / A5 / Kimlik / 1:1 / Fiş** şablonlarıyla kırpın ve **A4'e Sığdır** kullanın; **Windows / macOS "Birlikte Aç → DocFix"** (`file_handlers`), **Seri Çok Sayfalı Kamera Tarama**, `Space+Sürükle` pan, `Ctrl+Tekerlek` zoom ve kısayol kılavuzu (`?`) ile hız kazanın.
 
@@ -94,7 +94,7 @@ docfix/
 │   │   └── __tests__/           # Çekirdek, motor, PII, tarama/dewarp, tablo, XLSX, DOCX & PDF testleri
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB yerel arşiv, taslak kurtarma ve klasör yardımcıları
-│   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera & testler (toplam 41)
+│   ├── components/              # Editör, Excel/Word dönüştürücüler, katmanlar, PII, filigran, QR, kamera & testler (toplam 44)
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Otomatik güvenlik ve başlık değişmezleri testi
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript kontrolü
-npm test          # Vitest birim, bileşen ve güvenlik testleri (41/41)
+npm test          # Vitest birim, bileşen ve güvenlik testleri (44/44)
 npm run build     # Üretim PWA derlemesi
 ```
 

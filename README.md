@@ -28,7 +28,7 @@
 
 ## Overview
 
-**DocFix v2.2** is a 100% client-side Progressive Web App built for cleaning up, redacting, watermarking, annotating, scanning, and converting photographed documents and PDFs to **editable Word (`.docx`) & Excel (`.xlsx`)**—**entirely on your own device and completely offline**.
+**DocFix v2.3** is a 100% client-side Progressive Web App built for cleaning up, redacting, watermarking, annotating, scanning, and converting photographed documents and PDFs to **editable Word (`.docx`) & Excel (`.xlsx`)**—**entirely on your own device and completely offline**.
 
 It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **offline Word (`.docx`) & Excel (`.xlsx`) document converters** with visual grid-line table alignment, **smart checksum-verified PII redaction**, **security watermarks**, **non-destructive editable layers**, **adaptive shadow cleaning & 2× on-device super-resolution**, **offline QR/barcode tools**, **multi-page PDF merge/split/password unlock**, and **batch photo-to-PDF processing**—with zero backend, zero accounts, and zero cloud uploads.
 
@@ -38,10 +38,10 @@ It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **o
   - **Excel Converter (`.xlsx` / TSV / `.csv`):** Visual horizontal/vertical border detection + whitespace gutter alignment accurately preserves rows, columns, wrapped multi-line cells, and right-aligned numbers in both Line and Word OCR modes; switch between **Tables Only** and **All Contents**, edit cells inline in an `A/B/C` spreadsheet grid with **Undo/Redo**, add/delete rows & columns, and export multi-sheet `.xlsx` workbooks.
   - **Word Converter (`.docx`):** CamScanner-style A4 white page preview (`1/N`) with **Tap-to-Edit** headings, aligned paragraphs, bordered editable tables, live character counter, **Undo/Redo**, **Recognize Tables** ON/OFF toggle, rich HTML copy, and native multi-page `.docx` export.
 
-- **100% Offline-First Core & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, and run all OCR (`eng` + `tur`), image enhancement, redaction, and PDF workflows locally via WebAssembly and Canvas 2D.
+- **100% Offline-First Core, On-Demand OCR & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, inspect installed version and links under **Settings → About**, and view photos/scanned PDFs **instantly** with **on-demand OCR** (auto-OCR is opt-in via the **`Scan OCR ▾`** toolbar menu or **Settings**, with **Word-by-Word** selection enabled by default and customizable to Line/Phrase). Digital PDF text layers load immediately with zero OCR wait. All workflows run locally via WebAssembly and Canvas 2D.
 - **Smart PII Detection & One-Click Redaction:** Reconstructs multi-region word-level OCR and native PDF text lines on-device to accurately detect **Turkish & International IBANs (Mod-97 + OCR noise tolerance)**, **Turkish National ID (T.C. Kimlik No — continuous, spaced, form-boxed & labeled)**, **payment cards (15–19 digit Luhn)**, **phone numbers**, **emails**, and **license plates**—redacting full multi-box spans or partial line matches with blackout, pixelate, blur, or whiteout.
 - **Security Watermarks & Editable Canvas Layers:** Add tiled or centered diagonal watermarks (with automatic date), wet signatures extracted from paper photos, rubber stamps, form-fill profile fields, QR codes, and annotations as **movable, resizable, toggleable layers**—or flatten them onto the page anytime.
-- **Print-Grade Auto-Scan, Non-Linear Dewarp & Torch-Enabled Mobile Camera:** Single-pass **Catmull-Rom bicubic** perspective + 720px sub-pixel 4-border keystone + **smooth non-linear dewarp** (flattens lens pincushion/barrel curvature and paper bowing) & A4 proportion restoration; **pre-curve `3×3` edge-preserving bilateral denoise**, soft-thresholded 2-scale sharpening, double-border white-gap opening, isolated dust despeckling, **print-ready `#000000` adaptive ink density** (Color & B&W) with warm-light rejection and vivid blue/red ink preservation, **morphological closing** shadow & fold-band removal, `4×4` paper-only white balance, torn-edge rim cleanup, and **non-destructive idempotent re-scan** from the raw source photo. The built-in camera supports full `4:3` framing, **tap-to-focus**, aspect-ratio & step-aligned **`ImageCapture.takePhoto()`** (with native **System Camera** shortcut), and a **flash control bar (`On` / `Off` / `Auto` / continuous `Stay On` torch)** that turns off the LED automatically right after capture, on close, on camera flip, or when backgrounded. Also includes **2× text super-resolution** and a **Before/After split comparison slider**.
+- **Print-Grade Auto-Scan, Non-Linear Dewarp & Torch-Enabled Mobile Camera:** Single-pass **Catmull-Rom bicubic** perspective + 720px sub-pixel 4-border keystone + **smooth non-linear dewarp** (flattens lens pincushion/barrel curvature and paper bowing) & A4 proportion restoration; **pre-curve `3×3` edge-preserving bilateral denoise**, soft-thresholded 2-scale sharpening, double-border white-gap opening, isolated dust despeckling, **print-ready `#000000` adaptive ink density** (Color & B&W) with warm-light rejection and vivid blue/red ink preservation, **morphological closing** shadow & fold-band removal, `4×4` paper-only white balance, torn-edge rim cleanup, and **non-destructive idempotent re-scan** from the raw source photo. The built-in camera supports full `4:3` framing, **tap-to-focus**, aspect-ratio & step-aligned **`ImageCapture.takePhoto()`** (with native **System Camera** shortcut), and a **persistent flash control bar (`On` / `Off` / `Auto` / continuous `Stay On` torch)** that restores your last chosen mode on reopen, captures steady torch-lit frames via `grabFrame()` without firing a strobe flash burst, and turns off the LED automatically right after capture, on close, on camera flip, or when backgrounded. Also includes **clean file-only Web Share** (no appended captions in WhatsApp), **2× text super-resolution**, and a **Before/After split comparison slider**.
 - **Complete Multi-Page PDF & Batch Suite:** Open **password-protected PDFs** locally, merge multiple PDFs/photos, **split & export custom page ranges (`1-3, 7`)**, combine front-and-back scans onto A4, add **page number & date footers**, embed invisible searchable OCR text, enforce `< 2 MB` / `< 5 MB` limits, or process up to 30 photos in **Batch Mode**.
 - **Text Export, QR Tools & OS Integration:** Export OCR to **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`**, or Excel-ready **TSV / `.csv`**; scan or insert **QR codes** offline; use preset crop ratios (**A4, A5, ID Card, 1:1, Receipt**) + **Fit to A4**; **Open With → DocFix** via PWA File Handling (`file_handlers` + `launchQueue`), Android Share Target, `Space+Drag` pan, `Ctrl+Wheel` zoom, and full keyboard shortcuts (`?`).
 
@@ -94,7 +94,7 @@ docfix/
 │   │   └── __tests__/           # Core, engine, PII, auto-scan/dewarp, table, XLSX, DOCX & PDF tests
 │   ├── storage/
 │   │   └── archiveDb.ts         # IndexedDB local archive, draft recovery & File System Access
-│   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera & tests (41 total)
+│   ├── components/              # Editor, Excel/Word studios, layers, batch, PII, watermark, QR, camera & tests (44 total)
 │   └── App.tsx
 ├── tests/
 │   └── security.test.mjs        # Automated static security & header invariant tests
@@ -125,7 +125,7 @@ npm run dev
 
 ```bash
 npx tsc -b        # Strict TypeScript check
-npm test          # Vitest unit, component & security tests (41/41)
+npm test          # Vitest unit, component & security tests (44/44)
 npm run build     # Production PWA build
 ```
 
