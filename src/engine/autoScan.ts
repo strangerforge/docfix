@@ -557,13 +557,14 @@ function detectDocumentQuad(
     clampPt(blRaw)
   ];
 
-  // Inset quad by ~1.8% toward center so dark desk / torn paper edges never leak into white paper
+  // Gentle 0.8% inset keeps spacious, symmetric CamScanner-like margins around tables while
+  // cleanBorderRimBuffer eliminates any residual outer-edge desk slivers to pure #FFFFFF
   const qCx = (quad[0].x + quad[1].x + quad[2].x + quad[3].x) / 4;
   const qCy = (quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4;
   for (let i = 0; i < 4; i++) {
     quad[i] = {
-      x: quad[i].x + (qCx - quad[i].x) * 0.018,
-      y: quad[i].y + (qCy - quad[i].y) * 0.018
+      x: quad[i].x + (qCx - quad[i].x) * 0.008,
+      y: quad[i].y + (qCy - quad[i].y) * 0.008
     };
   }
 
@@ -603,7 +604,7 @@ function computeTargetDimensions(
   srcW: number,
   srcH: number,
   quad: [Point2D, Point2D, Point2D, Point2D] | null
-): { dstW: number; dstH: number } {
+): { dstW: number; dstH: number; upscaleFactor: number } {
   let rawW = srcW;
   let rawH = srcH;
   if (quad) {
@@ -634,7 +635,8 @@ function computeTargetDimensions(
 
   return {
     dstW: Math.round(rawW * scaleOut),
-    dstH: Math.round(rawH * scaleOut)
+    dstH: Math.round(rawH * scaleOut),
+    upscaleFactor: Math.max(1, scaleOut)
   };
 }
 
@@ -910,7 +912,8 @@ function warpWithHomographyBicubic(
   dstW: number,
   dstH: number,
   oobFill: [number, number, number] = [255, 255, 255],
-  dewarp?: ContentDewarpField | null
+  dewarp?: ContentDewarpField | null,
+  upscaleFactor: number = 1
 ): HTMLCanvasElement {
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = img.naturalWidth;
@@ -945,6 +948,20 @@ function warpWithHomographyBicubic(
 
   const dewarpX = dewarp?.x ?? null;
   const dewarpY = dewarp?.y ?? null;
+
+  // Blend smoothly from razor-sharp Catmull-Rom (B=0, C=0.5) at native 1:1 resolution
+  // to anti-ringing Mitchell-Netravali (B=0.30, C=0.35, B+2C=1) when upscaling lower-res shots,
+  // eliminating periodic stair-step modulation along tilted 1px lines and double borders.
+  const uBlend = Math.max(0, Math.min(1, (upscaleFactor - 1.15) / 0.85));
+  const bicB = 0.3 * uBlend;
+  const bicC = 0.5 - 0.15 * uBlend;
+  const p3 = (12 - 9 * bicB - 6 * bicC) / 6;
+  const p2 = (-18 + 12 * bicB + 6 * bicC) / 6;
+  const p0 = (6 - 2 * bicB) / 6;
+  const q3 = (-bicB - 6 * bicC) / 6;
+  const q2 = (6 * bicB + 30 * bicC) / 6;
+  const q1 = (-12 * bicB - 48 * bicC) / 6;
+  const q0 = (8 * bicB + 24 * bicC) / 6;
 
   for (let v = 0; v < dstH; v++) {
     const vH1 = h1 * v + h2;
@@ -982,20 +999,22 @@ function warpWithHomographyBicubic(
       const fx = sx - ix;
       const fy = sy - iy;
 
-      // Catmull-Rom cubic weights (a = -0.5)
-      const fx2 = fx * fx;
-      const fx3 = fx2 * fx;
-      const wx0 = -0.5 * fx3 + fx2 - 0.5 * fx;
-      const wx1 = 1.5 * fx3 - 2.5 * fx2 + 1.0;
-      const wx2 = -1.5 * fx3 + 2.0 * fx2 + 0.5 * fx;
-      const wx3 = 0.5 * fx3 - 0.5 * fx2;
+      // Scale-adaptive Cardinal / Mitchell-Netravali cubic weights (B + 2C = 1 -> exact sum = 1)
+      const dx0 = 1 + fx;
+      const dx2 = 1 - fx;
+      const dx3 = 2 - fx;
+      const wx0 = ((q3 * dx0 + q2) * dx0 + q1) * dx0 + q0;
+      const wx1 = (p3 * fx + p2) * fx * fx + p0;
+      const wx2 = (p3 * dx2 + p2) * dx2 * dx2 + p0;
+      const wx3 = ((q3 * dx3 + q2) * dx3 + q1) * dx3 + q0;
 
-      const fy2 = fy * fy;
-      const fy3 = fy2 * fy;
-      const wy0 = -0.5 * fy3 + fy2 - 0.5 * fy;
-      const wy1 = 1.5 * fy3 - 2.5 * fy2 + 1.0;
-      const wy2 = -1.5 * fy3 + 2.0 * fy2 + 0.5 * fy;
-      const wy3 = 0.5 * fy3 - 0.5 * fy2;
+      const dy0 = 1 + fy;
+      const dy2 = 1 - fy;
+      const dy3 = 2 - fy;
+      const wy0 = ((q3 * dy0 + q2) * dy0 + q1) * dy0 + q0;
+      const wy1 = (p3 * fy + p2) * fy * fy + p0;
+      const wy2 = (p3 * dy2 + p2) * dy2 * dy2 + p0;
+      const wy3 = ((q3 * dy3 + q2) * dy3 + q1) * dy3 + q0;
 
       const x0 = ix - 1 < 0 ? 0 : ix - 1 > swMax ? swMax : ix - 1;
       const x1 = ix < 0 ? 0 : ix > swMax ? swMax : ix;
@@ -1066,7 +1085,7 @@ function warpPerspective(
   img: HTMLImageElement,
   quad: [Point2D, Point2D, Point2D, Point2D]
 ): HTMLCanvasElement {
-  const { dstW, dstH } = computeTargetDimensions(img.naturalWidth, img.naturalHeight, quad);
+  const { dstW, dstH, upscaleFactor } = computeTargetDimensions(img.naturalWidth, img.naturalHeight, quad);
   const H = computeHomography(quad, [
     { x: 0, y: 0 },
     { x: dstW - 1, y: 0 },
@@ -1080,7 +1099,7 @@ function warpPerspective(
     outCanvas.getContext('2d')?.drawImage(img, 0, 0, dstW, dstH);
     return outCanvas;
   }
-  return warpWithHomographyBicubic(img, H, dstW, dstH);
+  return warpWithHomographyBicubic(img, H, dstW, dstH, [255, 255, 255], null, upscaleFactor);
 }
 
 function sampleBorderFillColor(canvas: HTMLCanvasElement): string {
@@ -1464,71 +1483,129 @@ function bilateralDenoiseRelL(
 }
 
 /**
- * Soft-thresholded 2-scale pre-curve linear unsharp mask with continuity-guarded bright-gap
- * recovery so narrow seams between parallel double borders stay open without hollowing out
- * mottled text stems.
+ * Scale-aware optical unsharp mask with anti-halo overshoot clamping and true-local-peak
+ * double-border seam recovery. Operates at the true optical camera PSF scale (`upscaleFactor`)
+ * so upscaled low-res photos never suffer pixel-staircase ringing or erased inner double borders.
  */
 function sharpenRelL(
   denL: Float32Array,
   w: number,
   h: number,
-  gain3: number,
-  gain5: number
+  gainOpt: number,
+  gainFine: number,
+  upscaleFactor: number = 1
 ): Float32Array {
   const sharpL = new Float32Array(denL);
-  if (w < 7 || h < 7) return sharpL;
-  const w2 = w * 2;
-  const w3 = w * 3;
-  const dz3 = 0.022;
-  const dz5 = 0.028;
+  const step = Math.max(1, Math.min(3, Math.round(upscaleFactor)));
+  const reach = Math.max(3, Math.min(6, Math.round(upscaleFactor * 2.2)));
+  const margin = Math.max(3, Math.max(step * 2, reach) + 1);
+  if (w <= margin * 2 + 1 || h <= margin * 2 + 1) return sharpL;
 
-  const hGapRidge = (idx: number): number => {
+  // Fast separable 5-tap Gaussian [1, 4, 6, 4, 1]/16 at optical stride `step`
+  const tmpBlur = new Float32Array(w * h);
+  const optBlur = new Float32Array(w * h);
+  const s2 = step * 2;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const xm2 = x - s2 < 0 ? 0 : x - s2;
+      const xm1 = x - step < 0 ? 0 : x - step;
+      const xp1 = x + step >= w ? w - 1 : x + step;
+      const xp2 = x + s2 >= w ? w - 1 : x + s2;
+      tmpBlur[row + x] =
+        (denL[row + xm2] + 4 * denL[row + xm1] + 6 * denL[row + x] + 4 * denL[row + xp1] + denL[row + xp2]) *
+        0.0625;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const ym2 = (y - s2 < 0 ? 0 : y - s2) * w;
+    const ym1 = (y - step < 0 ? 0 : y - step) * w;
+    const y0 = y * w;
+    const yp1 = (y + step >= h ? h - 1 : y + step) * w;
+    const yp2 = (y + s2 >= h ? h - 1 : y + s2) * w;
+    for (let x = 0; x < w; x++) {
+      optBlur[y0 + x] =
+        (tmpBlur[ym2 + x] + 4 * tmpBlur[ym1 + x] + 6 * tmpBlur[y0 + x] + 4 * tmpBlur[yp1 + x] + tmpBlur[yp2 + x]) *
+        0.0625;
+    }
+  }
+
+  // Attenuate 1-dst-pixel fine unsharp when upscaled >1.35x so cubic pixel steps are never amplified
+  const fineScale = upscaleFactor <= 1.2 ? 1 : Math.max(0.12, 1 - (upscaleFactor - 1.2) * 0.72);
+  const effFine = gainFine * fineScale;
+  const dzOpt = 0.015;
+  const dzFine = 0.02;
+
+  // Strictly fires ONLY at a local brightness maximum (the true white seam center between two dark lines)
+  const hSeamRidge = (idx: number): number => {
     const v = denL[idx];
-    const lMin = Math.min(denL[idx - 1], denL[idx - 2], denL[idx - 3]);
-    const rMin = Math.min(denL[idx + 1], denL[idx + 2], denL[idx + 3]);
+    if (v < denL[idx - 1] - 0.004 || v < denL[idx + 1] - 0.004) return 0;
+    let lMin = 1;
+    let rMin = 1;
+    for (let d = 1; d <= reach; d++) {
+      if (denL[idx - d] < lMin) lMin = denL[idx - d];
+      if (denL[idx + d] < rMin) rMin = denL[idx + d];
+    }
+    if (lMin > 0.8 || rMin > 0.8) return 0;
     return Math.min(v - lMin, v - rMin);
   };
-  const vGapRidge = (idx: number): number => {
+  const vSeamRidge = (idx: number): number => {
     const v = denL[idx];
-    const tMin = Math.min(denL[idx - w], denL[idx - w2], denL[idx - w3]);
-    const bMin = Math.min(denL[idx + w], denL[idx + w2], denL[idx + w3]);
+    if (v < denL[idx - w] - 0.004 || v < denL[idx + w] - 0.004) return 0;
+    let tMin = 1;
+    let bMin = 1;
+    for (let d = 1; d <= reach; d++) {
+      const dw = d * w;
+      if (denL[idx - dw] < tMin) tMin = denL[idx - dw];
+      if (denL[idx + dw] < bMin) bMin = denL[idx + dw];
+    }
+    if (tMin > 0.8 || bMin > 0.8) return 0;
     return Math.min(v - tMin, v - bMin);
   };
 
-  for (let y = 3; y < h - 3; y++) {
+  for (let y = margin; y < h - margin; y++) {
     const row = y * w;
-    for (let x = 3; x < w - 3; x++) {
+    for (let x = margin; x < w - margin; x++) {
       const i = row + x;
       const c = denL[i];
-      const blur3 =
-        (denL[i - w - 1] +
-          2 * denL[i - w] +
-          denL[i - w + 1] +
-          2 * denL[i - 1] +
-          4 * c +
-          2 * denL[i + 1] +
-          denL[i + w - 1] +
-          2 * denL[i + w] +
-          denL[i + w + 1]) *
-        0.0625;
-      const blur5 =
-        (denL[i - 2] + denL[i + 2] + denL[i - w2] + denL[i + w2] + blur3 * 4) * 0.125;
-      const rawD3 = c - blur3;
-      const rawD5 = c - blur5;
-      const sd3 = rawD3 > dz3 ? rawD3 - dz3 : rawD3 < -dz3 ? rawD3 + dz3 : 0;
-      const sd5 = rawD5 > dz5 ? rawD5 - dz5 : rawD5 < -dz5 ? rawD5 + dz5 : 0;
-      let sl = c + sd3 * gain3 + sd5 * gain5;
+      const bOpt = optBlur[i];
+      const dOpt = c - bOpt;
+      const sdOpt = dOpt > dzOpt ? dOpt - dzOpt : dOpt < -dzOpt ? dOpt + dzOpt : 0;
 
-      // Require 3px perpendicular continuity so random light spots inside glyph stems are never lifted
-      if (c >= 0.62 && c < 0.88) {
-        const hr = hGapRidge(i);
-        const hrValid = hr > 0.095 && hGapRidge(i - w) > 0.055 && hGapRidge(i + w) > 0.055 ? hr : 0;
-        const vr = vGapRidge(i);
-        const vrValid = vr > 0.095 && vGapRidge(i - 1) > 0.055 && vGapRidge(i + 1) > 0.055 ? vr : 0;
+      let delta = sdOpt * gainOpt;
+      if (effFine > 0.02) {
+        const bFine =
+          (denL[i - w - 1] +
+            2 * denL[i - w] +
+            denL[i - w + 1] +
+            2 * denL[i - 1] +
+            4 * c +
+            2 * denL[i + 1] +
+            denL[i + w - 1] +
+            2 * denL[i + w] +
+            denL[i + w + 1]) *
+          0.0625;
+        const dFine = c - bFine;
+        const sdFine = dFine > dzFine ? dFine - dzFine : dFine < -dzFine ? dFine + dzFine : 0;
+        delta += sdFine * effFine;
+      }
+
+      // Asymmetric halo restraint: allow crisp darkening of blurred ink cores, but restrain bright
+      // halos so dark outer borders never push adjacent fainter parallel inner lines toward white.
+      if (delta > 0) {
+        delta *= 0.42;
+      }
+      let sl = c + delta;
+
+      if (c >= 0.66 && c < 0.92) {
+        const hr = hSeamRidge(i);
+        const hrValid = hr > 0.065 && hSeamRidge(i - w) > 0.04 && hSeamRidge(i + w) > 0.04 ? hr : 0;
+        const vr = vSeamRidge(i);
+        const vrValid = vr > 0.065 && vSeamRidge(i - 1) > 0.04 && vSeamRidge(i + 1) > 0.04 ? vr : 0;
         const ridge = hrValid > vrValid ? hrValid : vrValid;
-        if (ridge > 0.095) {
-          const lift = Math.min(1, (ridge - 0.095) / 0.16);
-          sl = sl + (0.93 - sl) * (lift * 0.45);
+        if (ridge > 0.065) {
+          const lift = Math.min(0.68, (ridge - 0.065) * 3.4);
+          sl = sl + (0.94 - sl) * lift;
         }
       }
 
@@ -1645,25 +1722,25 @@ export function mapLocalInkTone(
   preset: 'bw' | 'color'
 ): number {
   const li = Math.max(0.25, Math.min(0.84, localInk));
-  const whiteCeil = 0.875;
-  const whiteFloor = preset === 'bw' ? 0.815 : 0.825;
-  const whiteRef = preset === 'bw' ? 0.945 : 0.95;
-  const blackCeil = preset === 'bw' ? 0.792 : 0.785;
-  const blackFloor = preset === 'bw' ? 0.625 : 0.58;
-  const minSpan = preset === 'bw' ? 0.088 : 0.095;
-  const blackMix = preset === 'bw' ? 0.5 : 0.46;
-  const gamma = preset === 'bw' ? 1.75 : 1.8;
+  const whiteCeil = preset === 'bw' ? 0.878 : 0.882;
+  const whiteFloor = preset === 'bw' ? 0.83 : 0.845;
+  const whiteRef = preset === 'bw' ? 0.95 : 0.955;
+  const blackCeil = preset === 'bw' ? 0.735 : 0.67;
+  const blackFloor = preset === 'bw' ? 0.58 : 0.52;
+  const minSpan = preset === 'bw' ? 0.142 : 0.205;
+  const blackMix = preset === 'bw' ? 0.45 : 0.36;
+  const gamma = preset === 'bw' ? 1.48 : 1.36;
 
   const rawWhitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
   const boostedBlackPt = Math.min(blackCeil, rawWhitePt - minSpan, Math.max(blackFloor, li + (rawWhitePt - li) * blackMix));
   // Taper adaptive black-point lift when even the darkest nearby sample is faint paper crease (> 0.775)
   const faintFade = li <= 0.775 ? 1 : Math.max(0, (0.83 - li) / (0.83 - 0.775));
-  const whitePt = 0.86 + (rawWhitePt - 0.86) * faintFade;
+  const whitePt = 0.865 + (rawWhitePt - 0.865) * faintFade;
   const blackPt = blackFloor + (boostedBlackPt - blackFloor) * faintFade;
 
   if (sharpRel <= blackPt) return 0;
   if (sharpRel >= whitePt) return 255;
-  const t = (sharpRel - blackPt) / Math.max(0.08, whitePt - blackPt);
+  const t = (sharpRel - blackPt) / Math.max(0.12, whitePt - blackPt);
   const s = t * t * (3 - 2 * t);
   return Math.pow(s, gamma) * 255;
 }
@@ -1674,14 +1751,14 @@ export function cleanBorderRimBuffer(
   h: number
 ): number {
   if (w < 20 || h < 20) return 0;
-  const maxDepth = Math.max(8, Math.min(56, Math.round(Math.min(w, h) * 0.032)));
+  const maxDepth = Math.max(8, Math.min(64, Math.round(Math.min(w, h) * 0.038)));
   const visited = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   let cleaned = 0;
 
   const isDark = (idx: number) => {
     const p = idx * 4;
-    return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2] < 232;
+    return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2] < 242;
   };
 
   const seeds: number[] = [];
@@ -2469,7 +2546,8 @@ function estimateContentDewarpField(
  */
 function normalizeIlluminationAndScan(
   canvas: HTMLCanvasElement,
-  mode: AutoScanMode = 'color'
+  mode: AutoScanMode = 'color',
+  upscaleFactor: number = 1
 ): void {
   const w = canvas.width;
   const h = canvas.height;
@@ -2652,10 +2730,17 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // 2-pass edge-preserving bilateral denoise + pre-curve unsharp + local-ink adaptive curve
-    // (avoids chalky mid-gray text/borders and skips noisy post-curve sharpening)
-    const denL = bilateralDenoiseRelL(relL, w, h, 0.092, 1.2, 2);
-    const sharpL = sharpenRelL(denL, w, h, 0.78, 0.28);
+    // Scale-aware edge-preserving bilateral denoise + optical unsharp + smooth anti-aliased curve
+    const isUpscaledBw = upscaleFactor > 1.35;
+    const denL = bilateralDenoiseRelL(
+      relL,
+      w,
+      h,
+      isUpscaledBw ? 0.052 : 0.088,
+      isUpscaledBw ? 1.8 : 1.25,
+      isUpscaledBw ? 1 : 2
+    );
+    const sharpL = sharpenRelL(denL, w, h, 0.92, 0.34, upscaleFactor);
     const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
     for (let y = 0; y < h; y++) {
@@ -2732,10 +2817,17 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Pass 1.5 & 2: Edge-preserving bilateral denoise + continuity-guarded pre-curve unsharp
-    // + tight local ink envelope so light printed text and thin borders match headline blackness
-    const denL = bilateralDenoiseRelL(relL, w, h, 0.088, 1.3, 2);
-    const sharpL = sharpenRelL(denL, w, h, 0.82, 0.3);
+    // Pass 1.5 & 2: Scale-aware bilateral denoise + optical unsharp + smooth anti-aliased curve
+    const isUpscaledCol = upscaleFactor > 1.35;
+    const denL = bilateralDenoiseRelL(
+      relL,
+      w,
+      h,
+      isUpscaledCol ? 0.048 : 0.082,
+      isUpscaledCol ? 2.0 : 1.35,
+      isUpscaledCol ? 1 : 2
+    );
+    const sharpL = sharpenRelL(denL, w, h, 0.95, 0.36, upscaleFactor);
     const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
     // Pass 3: Local-adaptive print-ready anti-aliased curve + genuine chromatic ink preservation
@@ -2759,8 +2851,8 @@ function normalizeIlluminationAndScan(
         const oIdx = i * 3;
 
         if (
-          (sl >= 0.875 && relChroma < 0.1) ||
-          (sl >= 0.9 && relChroma < 0.24)
+          (sl >= 0.882 && relChroma < 0.1) ||
+          (sl >= 0.905 && relChroma < 0.24)
         ) {
           outRGB[oIdx] = 255;
           outRGB[oIdx + 1] = 255;
@@ -3064,7 +3156,7 @@ export async function autoEnhanceDocumentDataUrl(
   const scanMode: AutoScanMode = options?.mode ?? 'color';
   const cropped = Boolean(quad);
 
-  const { dstW, dstH } = computeTargetDimensions(img.naturalWidth, img.naturalHeight, quad);
+  const { dstW, dstH, upscaleFactor } = computeTargetDimensions(img.naturalWidth, img.naturalHeight, quad);
   const dstRect: [Point2D, Point2D, Point2D, Point2D] = [
     { x: 0, y: 0 },
     { x: dstW - 1, y: 0 },
@@ -3090,7 +3182,7 @@ export async function autoEnhanceDocumentDataUrl(
     const Hb = computeHomography(srcQuadForImg, dstRect);
     const Ht = Hb && Hrefine ? composeHomography3x3(Hb, Hrefine) : Hb;
     if (Ht) {
-      return warpWithHomographyBicubic(sourceImg, Ht, dstW, dstH, [255, 255, 255], dewarpField);
+      return warpWithHomographyBicubic(sourceImg, Ht, dstW, dstH, [255, 255, 255], dewarpField, upscaleFactor);
     }
     const c = document.createElement('canvas');
     c.width = dstW;
@@ -3105,13 +3197,13 @@ export async function autoEnhanceDocumentDataUrl(
   };
 
   const workCanvas = Htotal
-    ? warpWithHomographyBicubic(img, Htotal, dstW, dstH, [255, 255, 255], dewarpField)
+    ? warpWithHomographyBicubic(img, Htotal, dstW, dstH, [255, 255, 255], dewarpField, upscaleFactor)
     : buildSinglePassWarped(img, srcQuad);
 
   if (scanMode === 'adaptive') {
     applyAdaptiveShadowCleanOnCanvas(workCanvas);
   } else {
-    normalizeIlluminationAndScan(workCanvas, scanMode);
+    normalizeIlluminationAndScan(workCanvas, scanMode, upscaleFactor);
   }
 
   let syncedOriginalDataUrl: string | undefined;
