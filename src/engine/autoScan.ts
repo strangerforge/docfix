@@ -1574,9 +1574,9 @@ function stabilizeUpscaledAxisBorders(
   }
 
   const out = new Float32Array(relL);
-  const walkR = 32;
-  const maxBridge = 4;
-  const minRun = 24;
+  const walkR = 64;
+  const maxBridge = 1;
+  const minRun = 54;
 
   for (let y = margin; y < h - margin; y++) {
     const row = y * w;
@@ -1931,13 +1931,13 @@ export function mapLocalInkTone(
 ): number {
   const li = Math.max(0.25, Math.min(0.84, localInk));
   const whiteCeil = preset === 'bw' ? 0.878 : 0.885;
-  const whiteFloor = preset === 'bw' ? 0.83 : 0.855;
-  const whiteRef = preset === 'bw' ? 0.95 : 0.96;
-  const blackCeil = preset === 'bw' ? 0.735 : 0.56;
-  const blackFloor = preset === 'bw' ? 0.56 : 0.44;
-  const minSpan = preset === 'bw' ? 0.142 : 0.31;
-  const blackMix = preset === 'bw' ? 0.45 : 0.24;
-  const gamma = preset === 'bw' ? 1.48 : 1.25;
+  const whiteFloor = preset === 'bw' ? 0.83 : 0.86;
+  const whiteRef = preset === 'bw' ? 0.95 : 0.965;
+  const blackCeil = preset === 'bw' ? 0.735 : 0.51;
+  const blackFloor = preset === 'bw' ? 0.56 : 0.39;
+  const minSpan = preset === 'bw' ? 0.142 : 0.36;
+  const blackMix = preset === 'bw' ? 0.45 : 0.22;
+  const gamma = preset === 'bw' ? 1.48 : 1.24;
 
   const rawWhitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
   const boostedBlackPt = Math.min(blackCeil, rawWhitePt - minSpan, Math.max(blackFloor, li + (rawWhitePt - li) * blackMix));
@@ -3037,7 +3037,7 @@ function normalizeIlluminationAndScan(
       isUpscaledCol ? 2.2 : 1.35,
       isUpscaledCol ? 1 : 2
     );
-    const sharpL = sharpenRelL(denL, w, h, 0.68, 0.26, upscaleFactor, stabCol.borderMask);
+    const sharpL = sharpenRelL(denL, w, h, 0.56, 0.22, upscaleFactor, stabCol.borderMask);
     const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
     // Pass 3: Local-adaptive print-ready anti-aliased curve + genuine chromatic ink preservation
