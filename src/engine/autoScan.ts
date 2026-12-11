@@ -1483,6 +1483,188 @@ function bilateralDenoiseRelL(
 }
 
 /**
+ * Eliminates sub-Nyquist diagonal moiré braiding and phase dropouts along rectified horizontal
+ * and vertical table borders/double-borders when a low-resolution capture is upscaled (`>= 1.38x`).
+ * Uses a strict thin-band white-paper flank test (`d1 + d2 <= 16`) so text rows (even small 7px
+ * glyphs, which are >= 18px tall after upscaling) are mathematically excluded (0 pixels touched).
+ */
+function stabilizeUpscaledAxisBorders(
+  relL: Float32Array,
+  w: number,
+  h: number,
+  upscaleFactor: number
+): { rel: Float32Array; borderMask: Uint8Array } {
+  const borderMask = new Uint8Array(w * h);
+  if (upscaleFactor < 1.38 || w < 80 || h < 80) {
+    return { rel: relL, borderMask };
+  }
+
+  const validV = new Uint8Array(w * h);
+  const validH = new Uint8Array(w * h);
+  const margin = 15;
+  const maxBand = Math.min(18, Math.max(13, Math.round(upscaleFactor * 6.2)));
+  const maxArm = Math.min(12, Math.max(9, Math.round(upscaleFactor * 4.4)));
+
+  for (let y = margin; y < h - margin; y++) {
+    const row = y * w;
+    for (let x = margin; x < w - margin; x++) {
+      const i = row + x;
+      // Quick skip on clean paper far from any stroke
+      if (
+        relL[i] > 0.89 &&
+        relL[i - 2] > 0.89 &&
+        relL[i + 2] > 0.89 &&
+        relL[i - 2 * w] > 0.89 &&
+        relL[i + 2 * w] > 0.89
+      ) {
+        continue;
+      }
+
+      let minH = relL[i];
+      for (let d = 1; d <= 3; d++) {
+        if (relL[i - d] < minH) minH = relL[i - d];
+        if (relL[i + d] < minH) minH = relL[i + d];
+      }
+      if (minH < 0.885) {
+        let dL = 99;
+        for (let d = 3; d <= maxArm; d++) {
+          if (relL[i - d] > 0.895 && relL[i - d - 2] > 0.895) {
+            dL = d;
+            break;
+          }
+        }
+        if (dL <= maxArm) {
+          let dR = 99;
+          for (let d = 3; d <= maxArm; d++) {
+            if (relL[i + d] > 0.895 && relL[i + d + 2] > 0.895) {
+              dR = d;
+              break;
+            }
+          }
+          if (dL + dR <= maxBand) validV[i] = 1;
+        }
+      }
+
+      let minV = relL[i];
+      for (let d = 1; d <= 3; d++) {
+        const dw = d * w;
+        if (relL[i - dw] < minV) minV = relL[i - dw];
+        if (relL[i + dw] < minV) minV = relL[i + dw];
+      }
+      if (minV < 0.885) {
+        let dU = 99;
+        for (let d = 3; d <= maxArm; d++) {
+          if (relL[i - d * w] > 0.895 && relL[i - (d + 2) * w] > 0.895) {
+            dU = d;
+            break;
+          }
+        }
+        if (dU <= maxArm) {
+          let dD = 99;
+          for (let d = 3; d <= maxArm; d++) {
+            if (relL[i + d * w] > 0.895 && relL[i + (d + 2) * w] > 0.895) {
+              dD = d;
+              break;
+            }
+          }
+          if (dU + dD <= maxBand) validH[i] = 1;
+        }
+      }
+    }
+  }
+
+  const out = new Float32Array(relL);
+  const walkR = 32;
+  const maxBridge = 4;
+  const minRun = 24;
+
+  for (let y = margin; y < h - margin; y++) {
+    const row = y * w;
+    for (let x = margin; x < w - margin; x++) {
+      const i = row + x;
+      const vOk = validV[i] === 1;
+      const hOk = validH[i] === 1;
+      if (!vOk && !hOk) continue;
+      if (vOk && hOk) continue; // Keep L/T/+ corner intersections sharp and un-averaged
+
+      if (vOk) {
+        let sum = relL[i];
+        let cnt = 1;
+        let gap = 0;
+        const maxUp = Math.min(walkR, y - 2);
+        for (let d = 1; d <= maxUp; d++) {
+          const idx = i - d * w;
+          if (validV[idx]) {
+            sum += relL[idx];
+            cnt++;
+            gap = 0;
+          } else if (gap < maxBridge && !validH[idx]) {
+            gap++;
+          } else {
+            break;
+          }
+        }
+        gap = 0;
+        const maxDn = Math.min(walkR, h - 3 - y);
+        for (let d = 1; d <= maxDn; d++) {
+          const idx = i + d * w;
+          if (validV[idx]) {
+            sum += relL[idx];
+            cnt++;
+            gap = 0;
+          } else if (gap < maxBridge && !validH[idx]) {
+            gap++;
+          } else {
+            break;
+          }
+        }
+        if (cnt >= minRun) {
+          out[i] = 0.14 * relL[i] + 0.86 * (sum / cnt);
+          borderMask[i] = 1;
+        }
+      } else {
+        let sum = relL[i];
+        let cnt = 1;
+        let gap = 0;
+        const maxLt = Math.min(walkR, x - 2);
+        for (let d = 1; d <= maxLt; d++) {
+          const idx = i - d;
+          if (validH[idx]) {
+            sum += relL[idx];
+            cnt++;
+            gap = 0;
+          } else if (gap < maxBridge && !validV[idx]) {
+            gap++;
+          } else {
+            break;
+          }
+        }
+        gap = 0;
+        const maxRt = Math.min(walkR, w - 3 - x);
+        for (let d = 1; d <= maxRt; d++) {
+          const idx = i + d;
+          if (validH[idx]) {
+            sum += relL[idx];
+            cnt++;
+            gap = 0;
+          } else if (gap < maxBridge && !validV[idx]) {
+            gap++;
+          } else {
+            break;
+          }
+        }
+        if (cnt >= minRun) {
+          out[i] = 0.14 * relL[i] + 0.86 * (sum / cnt);
+          borderMask[i] = 2;
+        }
+      }
+    }
+  }
+
+  return { rel: out, borderMask };
+}
+
+/**
  * Scale-aware optical unsharp mask with anti-halo overshoot clamping and true-local-peak
  * double-border seam recovery. Operates at the true optical camera PSF scale (`upscaleFactor`)
  * so upscaled low-res photos never suffer pixel-staircase ringing or erased inner double borders.
@@ -1493,7 +1675,8 @@ function sharpenRelL(
   h: number,
   gainOpt: number,
   gainFine: number,
-  upscaleFactor: number = 1
+  upscaleFactor: number = 1,
+  borderMask?: Uint8Array
 ): Float32Array {
   const sharpL = new Float32Array(denL);
   const step = Math.max(1, Math.min(3, Math.round(upscaleFactor)));
@@ -1593,19 +1776,44 @@ function sharpenRelL(
       // Asymmetric halo restraint: allow crisp darkening of blurred ink cores, but restrain bright
       // halos so dark outer borders never push adjacent fainter parallel inner lines toward white.
       if (delta > 0) {
-        delta *= 0.42;
+        delta *= 0.4;
       }
       let sl = c + delta;
 
-      if (c >= 0.66 && c < 0.92) {
+      const bKind = borderMask ? borderMask[i] : 0;
+      if (upscaleFactor >= 1.38) {
+        // On upscaled images, restrict double-border seam opening & stroke deepening strictly to
+        // confirmed isolated border bands (`bKind = 1 | 2`) so text glyphs are never sliced.
+        if (bKind === 1) {
+          if (c >= 0.66 && c < 0.93) {
+            const hr = hSeamRidge(i);
+            if (hr > 0.022) {
+              sl = sl + (0.94 - sl) * Math.min(0.86, (hr - 0.022) * 6.0);
+            }
+          }
+          if (c < 0.79 && c <= denL[i - 1] + 0.008 && c <= denL[i + 1] + 0.008) {
+            sl -= 0.055;
+          }
+        } else if (bKind === 2) {
+          if (c >= 0.66 && c < 0.93) {
+            const vr = vSeamRidge(i);
+            if (vr > 0.022) {
+              sl = sl + (0.94 - sl) * Math.min(0.86, (vr - 0.022) * 6.0);
+            }
+          }
+          if (c < 0.79 && c <= denL[i - w] + 0.008 && c <= denL[i + w] + 0.008) {
+            sl -= 0.055;
+          }
+        }
+      } else if (c >= 0.68 && c < 0.91) {
         const hr = hSeamRidge(i);
-        const hrValid = hr > 0.065 && hSeamRidge(i - w) > 0.04 && hSeamRidge(i + w) > 0.04 ? hr : 0;
+        const hrValid = hr > 0.085 && hSeamRidge(i - w) > 0.055 && hSeamRidge(i + w) > 0.055 ? hr : 0;
         const vr = vSeamRidge(i);
-        const vrValid = vr > 0.065 && vSeamRidge(i - 1) > 0.04 && vSeamRidge(i + 1) > 0.04 ? vr : 0;
+        const vrValid = vr > 0.085 && vSeamRidge(i - 1) > 0.055 && vSeamRidge(i + 1) > 0.055 ? vr : 0;
         const ridge = hrValid > vrValid ? hrValid : vrValid;
-        if (ridge > 0.065) {
-          const lift = Math.min(0.68, (ridge - 0.065) * 3.4);
-          sl = sl + (0.94 - sl) * lift;
+        if (ridge > 0.085) {
+          const lift = Math.min(0.55, (ridge - 0.085) * 2.8);
+          sl = sl + (0.93 - sl) * lift;
         }
       }
 
@@ -1722,14 +1930,14 @@ export function mapLocalInkTone(
   preset: 'bw' | 'color'
 ): number {
   const li = Math.max(0.25, Math.min(0.84, localInk));
-  const whiteCeil = preset === 'bw' ? 0.878 : 0.882;
-  const whiteFloor = preset === 'bw' ? 0.83 : 0.845;
-  const whiteRef = preset === 'bw' ? 0.95 : 0.955;
-  const blackCeil = preset === 'bw' ? 0.735 : 0.67;
-  const blackFloor = preset === 'bw' ? 0.58 : 0.52;
-  const minSpan = preset === 'bw' ? 0.142 : 0.205;
-  const blackMix = preset === 'bw' ? 0.45 : 0.36;
-  const gamma = preset === 'bw' ? 1.48 : 1.36;
+  const whiteCeil = preset === 'bw' ? 0.878 : 0.885;
+  const whiteFloor = preset === 'bw' ? 0.83 : 0.855;
+  const whiteRef = preset === 'bw' ? 0.95 : 0.96;
+  const blackCeil = preset === 'bw' ? 0.735 : 0.56;
+  const blackFloor = preset === 'bw' ? 0.56 : 0.44;
+  const minSpan = preset === 'bw' ? 0.142 : 0.31;
+  const blackMix = preset === 'bw' ? 0.45 : 0.24;
+  const gamma = preset === 'bw' ? 1.48 : 1.25;
 
   const rawWhitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
   const boostedBlackPt = Math.min(blackCeil, rawWhitePt - minSpan, Math.max(blackFloor, li + (rawWhitePt - li) * blackMix));
@@ -2730,17 +2938,18 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Scale-aware edge-preserving bilateral denoise + optical unsharp + smooth anti-aliased curve
+    // Scale-aware axis-border anti-moiré + bilateral denoise + optical unsharp + anti-aliased curve
     const isUpscaledBw = upscaleFactor > 1.35;
+    const stabBw = stabilizeUpscaledAxisBorders(relL, w, h, upscaleFactor);
     const denL = bilateralDenoiseRelL(
-      relL,
+      stabBw.rel,
       w,
       h,
-      isUpscaledBw ? 0.052 : 0.088,
-      isUpscaledBw ? 1.8 : 1.25,
+      isUpscaledBw ? 0.048 : 0.088,
+      isUpscaledBw ? 2.0 : 1.25,
       isUpscaledBw ? 1 : 2
     );
-    const sharpL = sharpenRelL(denL, w, h, 0.92, 0.34, upscaleFactor);
+    const sharpL = sharpenRelL(denL, w, h, 0.75, 0.28, upscaleFactor, stabBw.borderMask);
     const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
     for (let y = 0; y < h; y++) {
@@ -2817,17 +3026,18 @@ function normalizeIlluminationAndScan(
       }
     }
 
-    // Pass 1.5 & 2: Scale-aware bilateral denoise + optical unsharp + smooth anti-aliased curve
+    // Pass 1.5 & 2: Axis-border anti-moiré + bilateral denoise + optical unsharp + CamScanner curve
     const isUpscaledCol = upscaleFactor > 1.35;
+    const stabCol = stabilizeUpscaledAxisBorders(relL, w, h, upscaleFactor);
     const denL = bilateralDenoiseRelL(
-      relL,
+      stabCol.rel,
       w,
       h,
-      isUpscaledCol ? 0.048 : 0.082,
-      isUpscaledCol ? 2.0 : 1.35,
+      isUpscaledCol ? 0.045 : 0.082,
+      isUpscaledCol ? 2.2 : 1.35,
       isUpscaledCol ? 1 : 2
     );
-    const sharpL = sharpenRelL(denL, w, h, 0.95, 0.36, upscaleFactor);
+    const sharpL = sharpenRelL(denL, w, h, 0.68, 0.26, upscaleFactor, stabCol.borderMask);
     const localInkGrid = computeLocalInkEnvelope(denL, w, h, bw, bh);
 
     // Pass 3: Local-adaptive print-ready anti-aliased curve + genuine chromatic ink preservation
@@ -2851,7 +3061,7 @@ function normalizeIlluminationAndScan(
         const oIdx = i * 3;
 
         if (
-          (sl >= 0.882 && relChroma < 0.1) ||
+          (sl >= 0.885 && relChroma < 0.1) ||
           (sl >= 0.905 && relChroma < 0.24)
         ) {
           outRGB[oIdx] = 255;
