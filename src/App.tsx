@@ -616,7 +616,7 @@ export default function App() {
       }
     ) => {
       const img = await loadImage(dataUrl);
-      const maxEdge = 2800;
+      const maxEdge = 4096;
       let finalUrl = dataUrl;
       let width = img.naturalWidth;
       let height = img.naturalHeight;
@@ -1773,7 +1773,7 @@ export default function App() {
 
   const normalizeImageDataUrl = async (dataUrl: string) => {
     const img = await loadImage(dataUrl);
-    const maxEdge = 2800;
+    const maxEdge = 4096;
     let width = img.naturalWidth;
     let height = img.naturalHeight;
     if (Math.max(width, height) <= maxEdge) {

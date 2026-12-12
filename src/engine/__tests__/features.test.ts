@@ -841,14 +841,17 @@ describe('DocFix v2 feature engines', () => {
   });
 
   it('darkens light printed strokes via local ink envelope while keeping paper white and double-border gaps open', () => {
-    // 1. Light regular-weight text rounds to solid black in bw, while color keeps stroke cores black (<=0.50) and edges smoothly anti-aliased
-    expect(Math.round(mapLocalInkTone(0.73, 0.69, 'bw'))).toBe(0);
+    // 1. Light regular-weight text cores round to solid black while edges stay smoothly anti-aliased in both bw and color
+    expect(mapLocalInkTone(0.54, 0.69, 'bw')).toBe(0);
     expect(mapLocalInkTone(0.48, 0.69, 'color')).toBe(0);
+    const bwAaEdge = mapLocalInkTone(0.73, 0.69, 'bw');
+    expect(bwAaEdge).toBeGreaterThan(15);
+    expect(bwAaEdge).toBeLessThan(180);
     const aaEdge = mapLocalInkTone(0.73, 0.69, 'color');
     expect(aaEdge).toBeGreaterThan(20);
     expect(aaEdge).toBeLessThan(180);
-    // Faint thin border (rel ~0.73) rounds to pure black in bw
-    expect(Math.round(mapLocalInkTone(0.73, 0.72, 'bw'))).toBe(0);
+    // Thin border core (rel ~0.56) rounds to pure black in bw
+    expect(Math.round(mapLocalInkTone(0.56, 0.72, 'bw'))).toBe(0);
     // Heavy headline edges stay unbloated and faint paper shading stays spotless white
     expect(mapLocalInkTone(0.32, 0.3, 'bw')).toBe(0);
     expect(mapLocalInkTone(0.84, 0.3, 'bw')).toBe(255);

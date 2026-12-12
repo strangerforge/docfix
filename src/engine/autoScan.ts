@@ -623,8 +623,8 @@ function computeTargetDimensions(
     }
   }
 
-  const minLongEdge = 2050;
-  const maxLongEdge = 2800;
+  const minLongEdge = 2480;
+  const maxLongEdge = 3300;
   const curLong = Math.max(rawW, rawH);
   const scaleOut =
     curLong < minLongEdge
@@ -1930,14 +1930,14 @@ export function mapLocalInkTone(
   preset: 'bw' | 'color'
 ): number {
   const li = Math.max(0.25, Math.min(0.84, localInk));
-  const whiteCeil = preset === 'bw' ? 0.878 : 0.885;
-  const whiteFloor = preset === 'bw' ? 0.83 : 0.86;
-  const whiteRef = preset === 'bw' ? 0.95 : 0.965;
-  const blackCeil = preset === 'bw' ? 0.735 : 0.51;
-  const blackFloor = preset === 'bw' ? 0.56 : 0.39;
-  const minSpan = preset === 'bw' ? 0.142 : 0.36;
-  const blackMix = preset === 'bw' ? 0.45 : 0.22;
-  const gamma = preset === 'bw' ? 1.48 : 1.24;
+  const whiteCeil = preset === 'bw' ? 0.882 : 0.885;
+  const whiteFloor = preset === 'bw' ? 0.84 : 0.86;
+  const whiteRef = preset === 'bw' ? 0.96 : 0.965;
+  const blackCeil = preset === 'bw' ? 0.585 : 0.51;
+  const blackFloor = preset === 'bw' ? 0.44 : 0.39;
+  const minSpan = preset === 'bw' ? 0.295 : 0.36;
+  const blackMix = preset === 'bw' ? 0.28 : 0.22;
+  const gamma = preset === 'bw' ? 1.26 : 1.24;
 
   const rawWhitePt = Math.min(whiteCeil, Math.max(whiteFloor, li + (whiteRef - li) * 0.68));
   const boostedBlackPt = Math.min(blackCeil, rawWhitePt - minSpan, Math.max(blackFloor, li + (rawWhitePt - li) * blackMix));
@@ -1966,17 +1966,20 @@ export function cleanBorderRimBuffer(
 
   const isDark = (idx: number) => {
     const p = idx * 4;
-    return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2] < 242;
+    return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2] < 250;
   };
 
+  const seedStrip = 3;
   const seeds: number[] = [];
-  for (let x = 0; x < w; x++) {
-    seeds.push(x);
-    seeds.push((h - 1) * w + x);
-  }
-  for (let y = 1; y < h - 1; y++) {
-    seeds.push(y * w);
-    seeds.push(y * w + (w - 1));
+  for (let d = 0; d < seedStrip; d++) {
+    for (let x = 0; x < w; x++) {
+      seeds.push(d * w + x);
+      seeds.push((h - 1 - d) * w + x);
+    }
+    for (let y = seedStrip; y < h - seedStrip; y++) {
+      seeds.push(y * w + d);
+      seeds.push(y * w + (w - 1 - d));
+    }
   }
 
   for (const seed of seeds) {
