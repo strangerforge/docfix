@@ -55,6 +55,8 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     const fakeTrack = {
       kind: 'video',
       applyConstraints: applyConstraintsMock,
+      getCapabilities: () => ({ width: { max: 4000 }, height: { max: 3000 } }),
+      getSettings: () => ({ width: 1920, height: 1080 }),
       stop: stopMock
     } as unknown as MediaStreamTrack;
     const fakeStream = {
@@ -124,6 +126,34 @@ describe('CameraModal flash & continuous torch lifecycle', () => {
     HTMLMediaElement.prototype.play = origPlay;
     HTMLCanvasElement.prototype.getContext = origGetContext;
     HTMLCanvasElement.prototype.toDataURL = origToDataURL;
+  });
+
+  it('lifts the live stream to the max sensor resolution and keeps it on every torch/focus constraint update', async () => {
+    await act(async () => {
+      root.render(
+        <CameraModal
+          open={true}
+          onClose={vi.fn()}
+          onCapture={vi.fn()}
+          onCaptureMultiPage={vi.fn()}
+          onFallbackFilePick={vi.fn()}
+        />
+      );
+    });
+    const flashBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Flaş modu"]')!;
+    await act(async () => {
+      flashBtn.click();
+    });
+    const torchOption = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+    ).find((el) => el.textContent?.trim() === 'Açık Kal')!;
+    await act(async () => {
+      torchOption.click();
+    });
+    expect(applyConstraintsMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const [c] of applyConstraintsMock.mock.calls) {
+      expect(c).toMatchObject({ width: { ideal: 4000 }, height: { ideal: 3000 } });
+    }
   });
 
   it('captures a steady frame via grabFrame() without invoking takePhoto() strobe in "Açık Kal" mode, then turns torch off', async () => {

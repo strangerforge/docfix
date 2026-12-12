@@ -16,6 +16,7 @@ import {
   composeHomography3x3,
   computeLocalInkEnvelope,
   computeSafePhotoSettings,
+  pickMaxStreamResolution,
   despeckleIsolatedDustBuffer,
   evalDewarpAxis,
   fitDewarpAxisFromCurves,
@@ -801,6 +802,18 @@ describe('DocFix v2 feature engines', () => {
     expect(safe50).toEqual({ imageWidth: 4096, imageHeight: 3072 });
     expect((safe50!.imageWidth - 640) % 16).toBe(0);
     expect((safe50!.imageHeight - 480) % 16).toBe(0);
+
+    // 3b. pickMaxStreamResolution lifts a 1080p live stream to the sensor max (capped), else null
+    expect(
+      pickMaxStreamResolution({ width: { max: 4000 }, height: { max: 3000 } }, { width: 1920, height: 1080 })
+    ).toEqual({ width: 4000, height: 3000 });
+    expect(
+      pickMaxStreamResolution({ width: { max: 8160 }, height: { max: 6120 } }, { width: 1920, height: 1080 })
+    ).toEqual({ width: 4096, height: 3072 });
+    expect(
+      pickMaxStreamResolution({ width: { max: 1920 }, height: { max: 1080 } }, { width: 1920, height: 1080 })
+    ).toBeNull();
+    expect(pickMaxStreamResolution(undefined, { width: 1920, height: 1080 })).toBeNull();
 
     // 4. buildTakePhotoOptions maps flash modes explicitly and forces 'off' in torch mode
     const supported = ['off', 'auto', 'flash'] as const;

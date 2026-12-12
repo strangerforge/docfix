@@ -17,7 +17,8 @@ import {
   buildTakePhotoOptions,
   CameraFlashMode,
   computeSafePhotoSettings,
-  FillLightMode
+  FillLightMode,
+  pickMaxStreamResolution
 } from '../engine/autoScan';
 
 const FLASH_MODE_STORAGE_KEY = 'docfix-camera-flash-mode-v1';
@@ -74,6 +75,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const torchActiveRef = useRef(false);
+  // Resolution constraints re-sent with every applyConstraints call (torch/focus): browsers replace
+  // the whole constraint set, so omitting them lets the stream fall back to a low default size.
+  const resConstraintsRef = useRef<MediaTrackConstraints>({
+    width: { ideal: 4032 },
+    height: { ideal: 3024 }
+  });
   const supportedFillLightsRef = useRef<FillLightMode[] | null>(null);
   const flashNoticeTimerRef = useRef<number | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -107,6 +114,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (wasActive && track?.applyConstraints) {
         try {
           await track.applyConstraints({
+            ...resConstraintsRef.current,
             advanced: [{ torch: false } as MediaTrackConstraintSet]
           });
         } catch {
@@ -118,6 +126,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     if (!track?.applyConstraints) return false;
     try {
       await track.applyConstraints({
+        ...resConstraintsRef.current,
         advanced: [{ torch: true } as MediaTrackConstraintSet]
       });
       torchActiveRef.current = true;
@@ -179,6 +188,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         );
         return;
       }
+      resConstraintsRef.current = { width: { ideal: 4032 }, height: { ideal: 3024 } };
       try {
         // Request full 4:3 high-res photo sensor framing instead of cropped 16:9 video preview
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -196,13 +206,29 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         }
         // Enable continuous autofocus where supported (Android Chrome / modern mobile browsers)
         const track = stream.getVideoTracks()[0];
+        // Mobile Chrome often opens the stream far below the sensor maximum (e.g. 1920x1080) even
+        // with ideal 4032x3024. "Açık Kal" (steady torch) captures come straight from this stream,
+        // so lift it to the highest resolution the camera exposes.
+        const maxRes = pickMaxStreamResolution(track?.getCapabilities?.(), track?.getSettings?.());
+        if (maxRes) {
+          resConstraintsRef.current = {
+            width: { ideal: maxRes.width },
+            height: { ideal: maxRes.height }
+          };
+        }
         if (track?.applyConstraints) {
           try {
             await track.applyConstraints({
+              ...resConstraintsRef.current,
               advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet]
             });
           } catch {
-            // Browser/camera does not expose focusMode constraint; continue normally
+            // Browser/camera does not expose focusMode constraint; still apply the resolution lift
+            try {
+              await track.applyConstraints(resConstraintsRef.current);
+            } catch {
+              // Keep the stream as opened
+            }
           }
         }
         // Query supported still-photo fillLightMode options asynchronously when available
@@ -349,6 +375,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     if (!track?.applyConstraints) return;
     try {
       await track.applyConstraints({
+        ...resConstraintsRef.current,
         advanced: [
           {
             focusMode: 'single-shot',
@@ -360,6 +387,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     } catch {
       try {
         await track.applyConstraints({
+          ...resConstraintsRef.current,
           advanced: [
             {
               focusMode: 'continuous',

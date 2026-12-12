@@ -3608,6 +3608,25 @@ export function computeSafePhotoSettings(
   };
 }
 
+/**
+ * Picks the highest live-stream resolution a camera track exposes (capped at `maxEdge`) when it is
+ * larger than what the stream is currently delivering. Returns `null` when no lift is possible.
+ */
+export function pickMaxStreamResolution(
+  caps: { width?: { max?: number }; height?: { max?: number } } | null | undefined,
+  settings: { width?: number; height?: number } | null | undefined,
+  maxEdge: number = 4096
+): { width: number; height: number } | null {
+  const maxW = caps?.width?.max;
+  const maxH = caps?.height?.max;
+  if (!maxW || !maxH || maxW <= 0 || maxH <= 0) return null;
+  const scale = Math.min(1, maxEdge / Math.max(maxW, maxH));
+  const width = Math.round(maxW * scale);
+  const height = Math.round(maxH * scale);
+  const curArea = (settings?.width || 0) * (settings?.height || 0);
+  return width * height > curArea ? { width, height } : null;
+}
+
 export type CameraFlashMode = 'on' | 'off' | 'auto' | 'torch';
 export type FillLightMode = 'auto' | 'off' | 'flash';
 
