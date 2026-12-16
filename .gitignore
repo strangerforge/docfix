@@ -14,7 +14,7 @@ node_modules/
 __pycache__/
 *.pyc
 
-# Derleme, deploy ve geçici dosyalar
+# Derleme, deploy ve geÃ§ici dosyalar
 .next/
 out/
 dist/
@@ -24,3 +24,6 @@ build/
 *.tsbuildinfo
 *.log
 *.zip
+
+# Tesseract kök dizin geçici dil dosyaları (paketlenmiş kopyalar public/tessdata/ altındadır)
+/*.traineddata
