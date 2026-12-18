@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/preview.png" alt="DocFix düzenleyici — çevrimdışı OCR tespiti ve örnek desenli belge" width="860" />
+  <img src="./docs/docfix-demo.gif" alt="DocFix canlı demo: anında çevrimdışı açılış, WASM OCR, Akıllı PII Tarama, Excel (.xlsx) ve Word (.docx) dönüştürücüler" width="860" />
 </p>
 
 ---

@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/preview.png" alt="DocFix editor with offline OCR boxes and sample patterned document" width="860" />
+  <img src="./docs/docfix-demo.gif" alt="DocFix walkthrough: instant offline load, WASM OCR, Smart PII Scan, Excel (.xlsx) and Word (.docx) converters" width="860" />
 </p>
 
 ---
