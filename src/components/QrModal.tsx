@@ -36,7 +36,7 @@ export const QrModal: React.FC<QrModalProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Generator state
-  const [qrInput, setQrInput] = useState('https://belgemetin.vercel.app');
+  const [qrInput, setQrInput] = useState('https://docfix-studio.vercel.app');
   const [qrColor, setQrColor] = useState('#111827');
   const [previewQr, setPreviewQr] = useState<{
     dataUrl: string;

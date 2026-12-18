@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  🇬🇧 <strong>English</strong> · 🇹🇷 <a href="./README.tr.md">Türkçe</a>
+  <strong>English</strong> · <a href="./README.tr.md">Türkçe</a>
 </p>
 
 <h1 align="center">DocFix</h1>
@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://belgemetin.vercel.app"><img src="https://img.shields.io/badge/Live%20App-belgemetin.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="Open DocFix Live PWA" /></a>
+  <a href="https://docfix-studio.vercel.app"><img src="https://img.shields.io/badge/Live%20App-docfix--studio.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="Open DocFix Live PWA" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/strangerforge/docfix/releases/latest"><img src="https://img.shields.io/github/v/release/strangerforge/docfix?style=flat&color=0EA5E9&label=Release" alt="Latest Release" /></a>&nbsp;<a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19" />&nbsp;<img src="https://img.shields.io/badge/Mode-Offline--First%20PWA-10B981.svg" alt="Offline-First PWA" />
+  <a href="https://github.com/strangerforge/docfix/releases/latest"><img src="https://img.shields.io/github/v/release/strangerforge/docfix?style=flat&color=0EA5E9&label=Release" alt="Latest Release" /></a>&nbsp;<a href="https://github.com/strangerforge/docfix/actions/workflows/ci.yml"><img src="https://github.com/strangerforge/docfix/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>&nbsp;<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>&nbsp;<img src="https://img.shields.io/badge/TypeScript-5.8%20(strict)-3178C6.svg" alt="TypeScript strict" />&nbsp;<img src="https://img.shields.io/badge/Mode-Offline--First%20PWA-10B981.svg" alt="Offline-First PWA" />
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ It combines an offline **Tesseract.js WASM** OCR engine (English & Turkish), **o
 - **100% Offline-First Core, On-Demand OCR & Bilingual UI (TR / EN):** Switch between Turkish and English interface languages on the fly, toggle **Light / Dark Mode**, inspect installed version and links under **Settings → About**, and view photos/scanned PDFs **instantly** with **on-demand OCR** (auto-OCR is opt-in via the **`Scan OCR ▾`** toolbar menu or **Settings**, with **Word-by-Word** selection enabled by default and customizable to Line/Phrase). Digital PDF text layers load immediately with zero OCR wait. All workflows run locally via WebAssembly and Canvas 2D.
 - **Smart PII Detection & One-Click Redaction:** Reconstructs multi-region word-level OCR and native PDF text lines on-device to accurately detect **Turkish & International IBANs (Mod-97 + OCR noise tolerance)**, **Turkish National ID (T.C. Kimlik No — continuous, spaced, form-boxed & labeled)**, **payment cards (15–19 digit Luhn)**, **phone numbers**, **emails**, and **license plates**—redacting full multi-box spans or partial line matches with blackout, pixelate, blur, or whiteout.
 - **Security Watermarks & Editable Canvas Layers:** Add tiled or centered diagonal watermarks (with automatic date), wet signatures extracted from paper photos, rubber stamps, form-fill profile fields, QR codes, and annotations as **movable, resizable, toggleable layers**—or flatten them onto the page anytime.
-- **Print-Grade Auto-Scan, Non-Linear Dewarp & Torch-Enabled Mobile Camera:** Single-pass **scale-aware Catmull-Rom / Mitchell-Netravali bicubic** perspective + 720px sub-pixel 4-border keystone + **smooth non-linear dewarp** (flattens lens pincushion/barrel curvature and paper bowing) & A4 proportion restoration; **thin-band axis-border moiré stabilizer** (keeps upscaled parallel double borders solid and uninterrupted without touching glyphs or `İ`/`i` dots), **pre-curve `3×3` edge-preserving bilateral denoise**, scale-aware halo-clamped optical sharpening with local-peak double-border white-gap opening, **local ink-envelope adaptive `#000000` print curve** (smooth anti-aliased edges in both Color & B&W at full 4096 px ingest / 2480–3300 px print output, keeping light regular-weight text & thin table borders solid black without bloating bold headlines or darkening faint creases), stroke pinhole healing, isolated dust despeckling, warm-light rejection and vivid blue/red ink preservation, **morphological closing** shadow & fold-band removal, `4×4` paper-only white balance, symmetric margin inset & 3px torn-edge rim cleanup, and **non-destructive idempotent re-scan** from the raw source photo. The built-in camera applies your active scan mode automatically (`Color` / `B&W` / `Shadow Clean`), supports full `4:3` framing, **tap-to-focus**, aspect-ratio & step-aligned **`ImageCapture.takePhoto()`** (with native **System Camera** shortcut), and a **persistent flash control bar (`On` / `Off` / `Auto` / continuous `Stay On` torch)** that restores your last chosen mode on reopen, captures steady torch-lit frames via `grabFrame()` at the highest sensor live-stream resolution (preserved across torch and tap-to-focus constraint updates) without firing a strobe flash burst, and turns off the LED automatically right after capture, on close, on camera flip, or when backgrounded. Also includes **clean file-only Web Share** (no appended captions in WhatsApp), **2× text super-resolution**, and a **Before/After split comparison slider**.
+- **Print-Grade Auto-Scan, Non-Linear Dewarp & Torch-Enabled Mobile Camera:** Single-pass bicubic perspective & smooth non-linear dewarp (flattens lens curvature and paper bowing) up to 4096 px ingest / ~6 MP print output, with morphological shadow & fold-band removal, vivid blue/red ink preservation, 2× text super-resolution, Before/After split slider, clean file-only Web Share, and a built-in mobile camera with tap-to-focus and persistent continuous torch (`On` / `Off` / `Auto` / `Stay On`). See [docs/IMAGING_PIPELINE.md](./docs/IMAGING_PIPELINE.md) for algorithm details.
 - **Complete Multi-Page PDF & Batch Suite:** Open **password-protected PDFs** locally, merge multiple PDFs/photos, **split & export custom page ranges (`1-3, 7`)**, combine front-and-back scans onto A4, add **page number & date footers**, embed invisible searchable OCR text, enforce `< 2 MB` / `< 5 MB` limits, or process up to 30 photos in **Batch Mode**.
 - **Text Export, QR Tools & OS Integration:** Export OCR to **`.txt`**, **`.md`**, **`.docx`**, **`.xlsx`**, or Excel-ready **TSV / `.csv`**; scan or insert **QR codes** offline; use preset crop ratios (**A4, A5, ID Card, 1:1, Receipt**) + **Fit to A4**; **Open With → DocFix** via PWA File Handling (`file_handlers` + `launchQueue`), Android Share Target, `Space+Drag` pan, `Ctrl+Wheel` zoom, and full keyboard shortcuts (`?`).
 
@@ -110,7 +110,7 @@ docfix/
 
 ### Use Online (PWA)
 
-Open **[belgemetin.vercel.app](https://belgemetin.vercel.app)** in any modern browser—or install it as a desktop/mobile PWA (with native **Open With → DocFix** file handling) for 100% offline use after the initial load.
+Open **[docfix-studio.vercel.app](https://docfix-studio.vercel.app)** in any modern browser—or install it as a desktop/mobile PWA (with native **Open With → DocFix** file handling) for 100% offline use after the initial load.
 
 ### Local Development
 

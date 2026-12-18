@@ -334,12 +334,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {settings.uiLanguage === 'en' ? 'Website' : 'İnternet Sitesi'}
                 </span>
                 <a
-                  href="https://belgemetin.vercel.app"
+                  href="https://docfix-studio.vercel.app"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-medium text-sky-400 hover:underline truncate"
                 >
-                  https://belgemetin.vercel.app
+                  https://docfix-studio.vercel.app
                 </a>
               </div>
               <div className="flex items-center justify-between gap-3 pt-2.5">

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  🇬🇧 <a href="./README.md">English</a> · 🇹🇷 <strong>Türkçe</strong>
+  <a href="./README.md">English</a> · <strong>Türkçe</strong>
 </p>
 
 <h1 align="center">DocFix</h1>
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://belgemetin.vercel.app"><img src="https://img.shields.io/badge/Canl%C4%B1%20Uygulama-belgemetin.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="DocFix Canlı PWA Uygulaması" /></a>
+  <a href="https://docfix-studio.vercel.app"><img src="https://img.shields.io/badge/Canl%C4%B1%20Uygulama-docfix--studio.vercel.app-0070F3?style=for-the-badge&logo=vercel&logoColor=white" alt="DocFix Canlı PWA Uygulaması" /></a>
 </p>
 
 <p align="center">
@@ -110,7 +110,7 @@ docfix/
 
 ### Tarayıcıda Kullan (PWA)
 
-Doğrudan **[belgemetin.vercel.app](https://belgemetin.vercel.app)** adresini açın — dilerseniz masaüstü veya mobil cihazınıza PWA olarak yükleyip (**Birlikte Aç → DocFix** desteğiyle) ilk açılıştan sonra %100 çevrimdışı kullanın.
+Doğrudan **[docfix-studio.vercel.app](https://docfix-studio.vercel.app)** adresini açın — dilerseniz masaüstü veya mobil cihazınıza PWA olarak yükleyip (**Birlikte Aç → DocFix** desteğiyle) ilk açılıştan sonra %100 çevrimdışı kullanın.
 
 ### Yerel Geliştirme
 
