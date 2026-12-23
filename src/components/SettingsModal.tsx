@@ -7,7 +7,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { AppSettings, AutoScanMode, OcrLanguage, UiLanguage } from '../types';
+import { AppSettings, AUTO_SCAN_MODES, OcrLanguage, UiLanguage } from '../types';
 import { supportsLocalFolderPicker } from '../storage/archiveDb';
 
 interface SettingsModalProps {
@@ -129,14 +129,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {isEn ? 'Default Auto-Scan Mode' : 'Otomatik Düzelt Varsayılan Modu'}
             </h4>
             <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: 'color', label: isEn ? 'Color Document' : 'Renkli Belge' },
-                  { id: 'bw', label: isEn ? 'Black & White' : 'Siyah-Beyaz' },
-                  { id: 'soft', label: isEn ? 'Soft Shadow' : 'Gölge Sil' },
-                  { id: 'adaptive', label: isEn ? 'Adaptive Clean' : 'Adaptif Işık' }
-                ] as Array<{ id: AutoScanMode; label: string }>
-              ).map((opt) => (
+              {AUTO_SCAN_MODES.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -147,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  {opt.label}
+                  {isEn ? opt.labelEn : opt.labelTr}
                 </button>
               ))}
             </div>

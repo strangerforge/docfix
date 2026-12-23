@@ -2,7 +2,27 @@ export type UiLanguage = 'tr' | 'en';
 
 export type OcrLanguage = 'tur+eng' | 'tur' | 'eng';
 
-export type AutoScanMode = 'color' | 'bw' | 'soft' | 'adaptive';
+export type AutoScanMode =
+  | 'color'
+  | 'bw'
+  | 'soft'
+  | 'adaptive'
+  | 'pencil'
+  | 'whiteboard';
+
+export const AUTO_SCAN_MODES: ReadonlyArray<{
+  id: AutoScanMode;
+  labelTr: string;
+  labelEn: string;
+  shortTr: string;
+  shortEn: string;
+}> = [
+  { id: 'color', labelTr: 'Renkli Belge', labelEn: 'Color Document', shortTr: 'Renkli', shortEn: 'Color' },
+  { id: 'bw', labelTr: 'Siyah-Beyaz Belge', labelEn: 'Black & White', shortTr: 'Siyah-Beyaz', shortEn: 'B&W' },
+  { id: 'soft', labelTr: 'Yalnızca Gölge Sil', labelEn: 'Shadow Clean Only', shortTr: 'Gölge Sil', shortEn: 'Shadow' },
+  { id: 'pencil', labelTr: 'Kurşun Kalem / El Yazısı', labelEn: 'Pencil / Handwriting', shortTr: 'Kurşun Kalem', shortEn: 'Pencil' },
+  { id: 'whiteboard', labelTr: 'Beyaz Tahta', labelEn: 'Whiteboard', shortTr: 'Beyaz Tahta', shortEn: 'Whiteboard' }
+];
 
 export type CropPreset = 'free' | 'a4' | 'a5' | 'id-card' | 'square' | 'receipt';
 
@@ -16,10 +36,22 @@ export interface PdfExportSettings {
   quality: PdfExportQuality;
   searchable?: boolean;
   maxBytes?: number | null; // e.g. 2 * 1024 * 1024 for <2MB
+  maxLongEdgeOverride?: number; // e.g. 3508 for 300 DPI print preset
   jpegQualityOverride?: number; // 0.45..0.96
   footerPageNumbers?: boolean;
   footerDate?: boolean;
   footerPosition?: 'bottom-center' | 'bottom-right';
+  password?: string; // optional PDF encryption user password
+}
+
+export interface SourceImageMetadata {
+  hasExif: boolean;
+  hasGps: boolean;
+  cameraMake?: string;
+  cameraModel?: string;
+  dateTime?: string;
+  pngTextKeys?: string[];
+  detectedFields: string[];
 }
 
 export interface Point2D {
@@ -181,6 +213,7 @@ export interface DocumentPage {
   height: number;
   regions: TextRegion[];
   layers?: CanvasLayer[];
+  sourceMetadata?: SourceImageMetadata;
 }
 
 export interface ActiveDocument {
@@ -194,6 +227,16 @@ export interface ActiveDocument {
   updatedAt: number;
 }
 
+export interface HistoryPageEntry {
+  blob: Blob;
+  originalBlob: Blob;
+  width: number;
+  height: number;
+  regions: TextRegion[];
+  layers?: CanvasLayer[];
+  sourceMetadata?: SourceImageMetadata;
+}
+
 export interface HistorySnapshot {
   pageIndex: number;
   blob: Blob;
@@ -202,6 +245,8 @@ export interface HistorySnapshot {
   height: number;
   regions: TextRegion[];
   layers?: CanvasLayer[];
+  /** Present when an action changes the document's page count (e.g., Book Spread Split). */
+  allPages?: HistoryPageEntry[];
   label: string;
 }
 
@@ -235,6 +280,9 @@ export interface ArchivedItem {
   createdAt: number;
   updatedAt: number;
   savedLocationLabel: string;
+  folder?: string;
+  tags?: string[];
+  searchText?: string;
 }
 
 export interface AppSettings {

@@ -4,9 +4,12 @@ import fontkit from '@pdf-lib/fontkit';
 import { DocumentPage, PdfExportQuality, PdfExportSettings, TextRegion } from '../types';
 import { loadImage } from './filters';
 import { flattenPageDataUrl } from './layers';
+import { saveEncryptedPdfBytes } from './pdfEncrypt';
 
 // Point PDF.js to our locally hosted worker for 100% offline PWA functionality
-pdfjsLib.GlobalWorkerOptions.workerSrc = `${window.location.origin}/vendor/pdfjs/pdf.worker.min.mjs`;
+if (typeof window !== 'undefined' && window.location?.origin) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `${window.location.origin}/vendor/pdfjs/pdf.worker.min.mjs`;
+}
 
 export class PdfPasswordRequiredError extends Error {
   readonly reason: 'needed' | 'incorrect';
@@ -331,7 +334,8 @@ async function buildPdfOnce(
   pages: DocumentPage[],
   maxLongEdge: number,
   jpegQuality: number,
-  opts: PdfExportSettings
+  opts: PdfExportSettings,
+  applyPassword: boolean = false
 ): Promise<Blob> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
@@ -438,14 +442,18 @@ async function buildPdfOnce(
     }
   }
 
-  const pdfBytes = await pdfDoc.save();
+  const cleanPassword = applyPassword ? opts.password?.trim() : '';
+  const pdfBytes = cleanPassword
+    ? await saveEncryptedPdfBytes(pdfDoc, cleanPassword)
+    : await pdfDoc.save();
   return new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
 }
 
 /**
  * Exports one or multiple edited DocumentPages into a clean, print-ready PDF Blob
  * supporting compact/high tiers, invisible searchable OCR text layer, target
- * file-size compression, editable layers flattening, metadata stripping, and footers.
+ * file-size compression, editable layers flattening, metadata stripping, optional
+ * RC4-128 password encryption, and footers.
  */
 export async function exportPagesToPdfBlob(
   pages: DocumentPage[],
@@ -454,24 +462,31 @@ export async function exportPagesToPdfBlob(
   const opts: PdfExportSettings =
     typeof options === 'string' ? { quality: options } : options;
 
-  let maxLongEdge = opts.quality === 'compact' ? 1600 : 2800;
+  let maxLongEdge =
+    opts.maxLongEdgeOverride ?? (opts.quality === 'compact' ? 1600 : 2800);
   let jpegQuality =
     opts.jpegQualityOverride ?? (opts.quality === 'compact' ? 0.8 : 0.95);
+  const hasPassword = Boolean(opts.password && opts.password.trim().length > 0);
 
-  let blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts);
+  let blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts, !opts.maxBytes && hasPassword);
 
   if (opts.maxBytes && blob.size > opts.maxBytes) {
     const steps: Array<[number, number]> = [
       [1400, 0.7],
       [1150, 0.58],
-      [960, 0.46]
+      [960, 0.46],
+      [820, 0.38]
     ];
     for (const [edge, q] of steps) {
       if (blob.size <= opts.maxBytes) break;
       maxLongEdge = Math.min(maxLongEdge, edge);
       jpegQuality = Math.min(jpegQuality, q);
-      blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts);
+      blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts, false);
     }
+  }
+
+  if (hasPassword && opts.maxBytes) {
+    blob = await buildPdfOnce(pages, maxLongEdge, jpegQuality, opts, true);
   }
 
   return blob;

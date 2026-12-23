@@ -5,18 +5,20 @@ import {
   ImagePlus,
   Layers,
   RefreshCw,
+  ScanLine,
   Trash2,
   Wand2,
   X,
   Zap,
   ZapOff
 } from 'lucide-react';
-import { AutoScanMode } from '../types';
+import { AutoScanMode, QuadCorners } from '../types';
 import {
   autoEnhanceDocumentDataUrl,
   buildTakePhotoOptions,
   CameraFlashMode,
   computeSafePhotoSettings,
+  detectDocumentQuadOnCanvas,
   FillLightMode,
   pickMaxStreamResolution
 } from '../engine/autoScan';
@@ -86,6 +88,17 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [multiPageMode, setMultiPageMode] = useState(false);
   const [autoCleanOnSnap, setAutoCleanOnSnap] = useState(true);
+  const [autoShutter, setAutoShutter] = useState(false);
+  const [liveQuad, setLiveQuad] = useState<{
+    quad: QuadCorners;
+    width: number;
+    height: number;
+    stableCount: number;
+  } | null>(null);
+  const lastQuadRef = useRef<QuadCorners | null>(null);
+  const stableFramesRef = useRef(0);
+  const lastAutoSnapAtRef = useRef(0);
+  const handleSnapRef = useRef<() => Promise<void>>(async () => {});
   const [flashMode, setFlashMode] = useState<CameraFlashMode>('off');
   const [flashMenuOpen, setFlashMenuOpen] = useState(false);
   const [flashNotice, setFlashNotice] = useState<string | null>(null);
@@ -313,6 +326,106 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       streamRef.current = null;
     };
   }, [open, facingMode, setTorchState, stopStreamSafely]);
+
+  useEffect(() => {
+    if (!open || !ready || error || processingSnap || flashMenuOpen) {
+      if (!open) {
+        setLiveQuad(null);
+        lastQuadRef.current = null;
+        stableFramesRef.current = 0;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+    const probeCanvas = document.createElement('canvas');
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timerId = window.setTimeout(runProbe, 250);
+    };
+
+    const runProbe = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') {
+        scheduleNext();
+        return;
+      }
+      const video = videoRef.current;
+      if (!video || video.videoWidth < 60 || video.videoHeight < 60) {
+        scheduleNext();
+        return;
+      }
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const scale = Math.min(1, 320 / Math.max(vw, vh));
+      const pw = Math.max(60, Math.round(vw * scale));
+      const ph = Math.max(60, Math.round(vh * scale));
+      probeCanvas.width = pw;
+      probeCanvas.height = ph;
+      const pctx = probeCanvas.getContext('2d', { willReadFrequently: true });
+      if (!pctx) {
+        scheduleNext();
+        return;
+      }
+      try {
+        pctx.drawImage(video, 0, 0, pw, ph);
+        const detected = detectDocumentQuadOnCanvas(probeCanvas, 320, 0.22);
+        if (detected) {
+          const scaledQuad: QuadCorners = [
+            { x: detected[0].x / scale, y: detected[0].y / scale },
+            { x: detected[1].x / scale, y: detected[1].y / scale },
+            { x: detected[2].x / scale, y: detected[2].y / scale },
+            { x: detected[3].x / scale, y: detected[3].y / scale }
+          ];
+          const prev = lastQuadRef.current;
+          const diag = Math.hypot(vw, vh);
+          let isStable = false;
+          if (prev) {
+            const maxMove = Math.max(
+              ...scaledQuad.map((pt, i) => Math.hypot(pt.x - prev[i].x, pt.y - prev[i].y))
+            );
+            isStable = maxMove <= diag * 0.025;
+          }
+          lastQuadRef.current = scaledQuad;
+          stableFramesRef.current = isStable ? stableFramesRef.current + 1 : 1;
+          setLiveQuad({
+            quad: scaledQuad,
+            width: vw,
+            height: vh,
+            stableCount: stableFramesRef.current
+          });
+
+          const now = Date.now();
+          if (
+            autoShutter &&
+            stableFramesRef.current >= 4 &&
+            now - lastAutoSnapAtRef.current >= 2500
+          ) {
+            lastAutoSnapAtRef.current = now;
+            stableFramesRef.current = 0;
+            lastQuadRef.current = null;
+            void handleSnapRef.current();
+            return;
+          }
+        } else {
+          lastQuadRef.current = null;
+          stableFramesRef.current = 0;
+          setLiveQuad(null);
+        }
+      } catch {
+        // Ignore transient probe errors when stream is switching
+      }
+      scheduleNext();
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [open, ready, error, processingSnap, flashMenuOpen, autoShutter]);
 
   if (!open) return null;
 
@@ -564,6 +677,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       setProcessingSnap(false);
     }
   };
+  handleSnapRef.current = handleSnap;
 
   const handleFinishMultiPage = async () => {
     if (capturedPages.length === 0) return;
@@ -611,6 +725,23 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           >
             <Wand2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Oto Tarama</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stableFramesRef.current = 0;
+              setAutoShutter((v) => !v);
+            }}
+            className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition ${
+              autoShutter
+                ? 'bg-sky-600 border-sky-400 text-white'
+                : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white'
+            }`}
+            aria-pressed={autoShutter}
+            title="Belge 1 sn sabit durunca deklanşöre basmadan otomatik çek"
+          >
+            <ScanLine className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{autoShutter ? 'Oto Çekim: Açık' : 'Oto Çekim'}</span>
           </button>
         </div>
 
@@ -718,6 +849,38 @@ export const CameraModal: React.FC<CameraModalProps> = ({
               }}
               className="w-full h-full object-contain cursor-crosshair"
             />
+            {liveQuad && (
+              <svg
+                className="pointer-events-none absolute inset-0 w-full h-full"
+                viewBox={`0 0 ${liveQuad.width} ${liveQuad.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                aria-hidden="true"
+              >
+                <polygon
+                  points={liveQuad.quad.map((pt) => `${pt.x},${pt.y}`).join(' ')}
+                  fill={liveQuad.stableCount >= 3 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(56, 189, 248, 0.10)'}
+                  stroke={liveQuad.stableCount >= 3 ? '#10b981' : '#38bdf8'}
+                  strokeWidth={Math.max(4, liveQuad.width * 0.0045)}
+                  strokeLinejoin="round"
+                />
+                {liveQuad.quad.map((pt, idx) => (
+                  <circle
+                    key={idx}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={Math.max(7, liveQuad.width * 0.008)}
+                    fill={liveQuad.stableCount >= 3 ? '#10b981' : '#38bdf8'}
+                  />
+                ))}
+              </svg>
+            )}
+            {liveQuad && autoShutter && (
+              <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-950/85 border border-emerald-400/50 text-[11px] font-medium text-emerald-200 whitespace-nowrap">
+                {liveQuad.stableCount >= 3
+                  ? 'Sabitlendi — otomatik çekiliyor...'
+                  : 'Belge algılandı — sabit tutun...'}
+              </div>
+            )}
             {flashMode === 'torch' && !flashNotice && (
               <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/75 border border-teal-400/40 text-[11px] font-medium text-teal-300 whitespace-nowrap">
                 <Zap className="w-3 h-3" />

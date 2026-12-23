@@ -3,9 +3,14 @@ import { createZipBlob, createZipBytes, escapeXml, ZipEntryInput } from './ooxml
 export const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+export type XlsxCellValue =
+  | string
+  | { type: 'number'; value: number; bold?: boolean }
+  | { type: 'formula'; formula: string; cachedValue: number; bold?: boolean };
+
 export interface XlsxSheet {
   name: string;
-  rows: string[][];
+  rows: XlsxCellValue[][];
 }
 
 /**
@@ -38,7 +43,14 @@ function sanitizeSheetName(raw: string, fallbackIndex: number, used: Set<string>
   return candidate;
 }
 
-function buildWorksheetXml(rows: string[][]): string {
+function cellDisplayLength(cell: XlsxCellValue | undefined): number {
+  if (!cell) return 0;
+  if (typeof cell === 'string') return cell.trim().length;
+  if (cell.type === 'number') return cell.value.toFixed(2).length + 2;
+  return cell.cachedValue.toFixed(2).length + 2;
+}
+
+function buildWorksheetXml(rows: XlsxCellValue[][]): string {
   const colCount = Math.max(
     1,
     rows.reduce((max, r) => Math.max(max, r.length), 0)
@@ -48,7 +60,7 @@ function buildWorksheetXml(rows: string[][]): string {
   const colWidths = Array<number>(colCount).fill(10);
   for (const row of rows) {
     for (let c = 0; c < colCount; c++) {
-      const len = (row[c] ?? '').trim().length;
+      const len = cellDisplayLength(row[c]);
       colWidths[c] = Math.min(54, Math.max(colWidths[c], len + 4));
     }
   }
@@ -63,14 +75,33 @@ function buildWorksheetXml(rows: string[][]): string {
   const rowsXml = rows
     .map((row, rIdx) => {
       const rowNum = rIdx + 1;
-      const styleIdx = rIdx === 0 ? 1 : 2;
+      const isHeader = rIdx === 0;
+      const isTotalRow =
+        !isHeader &&
+        row.some((cell) => typeof cell !== 'string' && cell.bold);
       const cellsXml = Array.from({ length: colCount }, (_, cIdx) => {
         const ref = `${colIndexToLetter(cIdx)}${rowNum}`;
-        const val = (row[cIdx] ?? '').replace(/\r?\n/g, ' ').trim();
-        if (!val) {
-          return `<c r="${ref}" s="${styleIdx}"/>`;
+        const cell = row[cIdx];
+        if (cell === undefined || cell === null) {
+          const emptyStyle = isHeader || isTotalRow ? 1 : 2;
+          return `<c r="${ref}" s="${emptyStyle}"/>`;
         }
-        return `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+        if (typeof cell === 'string') {
+          const val = cell.replace(/\r?\n/g, ' ').trim();
+          const strStyle = isHeader || isTotalRow ? 1 : 2;
+          if (!val) return `<c r="${ref}" s="${strStyle}"/>`;
+          // Always emit user/OCR strings as inlineStr so leading '=' never becomes an unintended formula
+          return `<c r="${ref}" t="inlineStr" s="${strStyle}"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+        }
+        if (cell.type === 'number') {
+          const numStyle = cell.bold ? 4 : 3;
+          const safeNum = Number.isFinite(cell.value) ? cell.value : 0;
+          return `<c r="${ref}" s="${numStyle}"><v>${safeNum}</v></c>`;
+        }
+        // Formula cell with cached <v> value so iOS QuickLook / Android viewers display totals immediately
+        const formulaStyle = cell.bold ? 4 : 3;
+        const safeCached = Number.isFinite(cell.cachedValue) ? cell.cachedValue : 0;
+        return `<c r="${ref}" s="${formulaStyle}"><f>${escapeXml(cell.formula)}</f><v>${safeCached}</v></c>`;
       }).join('');
       return `<row r="${rowNum}">${cellsXml}</row>`;
     })
@@ -110,10 +141,12 @@ function buildStylesXml(): string {
     `</border>` +
     `</borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="3">` +
+    `<cellXfs count="5">` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
     `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>` +
+    `<xf numFmtId="4" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>` +
+    `<xf numFmtId="4" fontId="1" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` +
     `</cellXfs>` +
     `</styleSheet>`
   );

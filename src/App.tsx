@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   Columns2,
   CopyPlus,
   Cpu,
+  CreditCard,
   Crop,
   Download,
   Droplets,
@@ -16,6 +18,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FileDiff,
   FileSpreadsheet,
   FileText,
   Highlighter,
@@ -25,6 +28,7 @@ import {
   Layers,
   Moon,
   QrCode,
+  Receipt,
   Redo2,
   RefreshCw,
   ScanSearch,
@@ -48,11 +52,13 @@ import {
   AnnotationTool,
   AppSettings,
   ArchivedItem,
+  AUTO_SCAN_MODES,
   AutoScanMode,
   BoundingBox,
   CanvasLayer,
   DEFAULT_ADJUSTMENTS,
   DocumentPage,
+  HistoryPageEntry,
   HistorySnapshot,
   ImageAdjustments,
   PiiMatch,
@@ -60,6 +66,7 @@ import {
   QuadCorners,
   RedactStyle,
   SavedSignature,
+  SourceImageMetadata,
   StampPlacement,
   TextRegion,
   TextStyle,
@@ -90,8 +97,13 @@ import {
   fitImageToA4DataUrl,
   flipDataUrl,
   rotateDataUrlByAngle,
+  splitBookSpreadDataUrl,
   warpPerspectiveDataUrl
 } from './engine/autoScan';
+import {
+  inspectImageMetadataFromDataUrl,
+  inspectImageMetadataFromFile
+} from './engine/exifInspector';
 import {
   exportPagesToPdfBlob,
   loadPdfPages,
@@ -124,7 +136,8 @@ import {
   saveArchivedItem,
   saveBlobToChosenFolder,
   shareBlobNative,
-  triggerBrowserDownload
+  triggerBrowserDownload,
+  updateArchivedItemMeta
 } from './storage/archiveDb';
 import { generateSamplePatternedDocument } from './utils/sampleDoc';
 import { CanvasToolMode, DocumentCanvas } from './components/DocumentCanvas';
@@ -143,6 +156,9 @@ import { WatermarkModal } from './components/WatermarkModal';
 import { PiiRedactModal } from './components/PiiRedactModal';
 import { PdfPasswordModal } from './components/PdfPasswordModal';
 import { LayersPanel } from './components/LayersPanel';
+import { IdCardWizardModal } from './components/IdCardWizardModal';
+import { ReceiptExpenseModal } from './components/ReceiptExpenseModal';
+import { DocCompareModal } from './components/DocCompareModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { BatchModal } from './components/BatchModal';
 import { QrModal } from './components/QrModal';
@@ -190,7 +206,9 @@ function loadSavedSettings(): AppSettings {
         autoScanMode:
           parsed.autoScanMode === 'bw' ||
           parsed.autoScanMode === 'soft' ||
-          parsed.autoScanMode === 'adaptive'
+          parsed.autoScanMode === 'adaptive' ||
+          parsed.autoScanMode === 'pencil' ||
+          parsed.autoScanMode === 'whiteboard'
             ? parsed.autoScanMode
             : 'color',
         autoOcrOnLoad: parsed.autoOcrOnLoad === true,
@@ -287,6 +305,9 @@ export default function App() {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [excelModalOpen, setExcelModalOpen] = useState(false);
   const [wordModalOpen, setWordModalOpen] = useState(false);
+  const [idCardWizardOpen, setIdCardWizardOpen] = useState(false);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
   const pendingConvertTargetRef = useRef<'excel' | 'word' | null>(null);
   const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
   const [piiModalOpen, setPiiModalOpen] = useState(false);
@@ -613,8 +634,13 @@ export default function App() {
         preFixOriginalDataUrl: string;
         syncedOriginalDataUrl?: string;
         cropped: boolean;
-      }
+      },
+      preCapturedMetadata?: SourceImageMetadata
     ) => {
+      // Inspect EXIF/GPS BEFORE canvas re-encoding strips headers
+      const sourceMetadata =
+        preCapturedMetadata ??
+        inspectImageMetadataFromDataUrl(initialAutoFix?.preFixDataUrl ?? dataUrl);
       const img = await loadImage(dataUrl);
       const maxEdge = 4096;
       let finalUrl = dataUrl;
@@ -649,7 +675,8 @@ export default function App() {
             currentDataUrl: finalUrl,
             width,
             height,
-            regions: []
+            regions: [],
+            sourceMetadata
           }
         ],
         activePageIndex: 0,
@@ -771,14 +798,87 @@ export default function App() {
       return;
     }
 
+    const preMeta = await inspectImageMetadataFromFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        openImageDataUrl(reader.result, file.name, file.type || 'image/png');
+        openImageDataUrl(reader.result, file.name, file.type || 'image/png', undefined, preMeta);
       }
     };
     reader.onerror = () => notify('Fotoğraf dosyası okunamadı.', 'error');
     reader.readAsDataURL(file);
+  };
+
+  const handleOpenMultipleSharedFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    if (files.length === 1) {
+      await handleFileSelected(files[0]);
+      return;
+    }
+    setOcrLoading(true);
+    setOcrStatusText(`${files.length} paylaşılan dosya hazırlanıyor...`);
+    setOcrProgress(0.1);
+    try {
+      const mergedPages: DocumentPage[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setOcrStatusText(`Paylaşılan dosya ${i + 1}/${files.length}: ${file.name}`);
+        setOcrProgress((i + 1) / files.length);
+        const isPdf =
+          file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        if (isPdf) {
+          try {
+            const pdfPages = await loadPdfPages(file);
+            mergedPages.push(...pdfPages);
+          } catch (err) {
+            if (err instanceof PdfPasswordRequiredError) {
+              setOcrLoading(false);
+              setPdfPasswordPrompt({ file, incorrect: err.reason === 'incorrect' });
+              return;
+            }
+          }
+        } else {
+          const meta = await inspectImageMetadataFromFile(file);
+          const rawUrl = await readFileAsDataUrl(file);
+          const norm = await normalizeImageDataUrl(rawUrl);
+          mergedPages.push({
+            index: mergedPages.length,
+            originalDataUrl: norm.url,
+            currentDataUrl: norm.url,
+            width: norm.width,
+            height: norm.height,
+            regions: [],
+            sourceMetadata: meta
+          });
+        }
+      }
+      if (mergedPages.length === 0) {
+        notify('Paylaşılan dosyalardan geçerli sayfa okunamadı.', 'error');
+        return;
+      }
+      const indexed = reindexPages(mergedPages);
+      setDoc({
+        id: `doc-${Date.now()}`,
+        name: `Paylasilan-${indexed.length}-Sayfa.pdf`,
+        sourceType: indexed.length > 1 ? 'pdf' : 'image',
+        mimeType: indexed.length > 1 ? 'application/pdf' : 'image/png',
+        pages: indexed,
+        activePageIndex: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedRegionId(null);
+      setEditingRegionId(null);
+      setToolMode('select');
+      setAutoFixNotice(null);
+      setIsDirty(false);
+      notify(`${indexed.length} paylaşılan sayfa tek belgede açıldı.`);
+    } finally {
+      setOcrLoading(false);
+      setOcrProgress(0);
+    }
   };
 
   // PWA File Handling API ("Open With → DocFix" on Windows / macOS / ChromeOS)
@@ -1046,9 +1146,94 @@ export default function App() {
     return { url, originalUrl };
   };
 
+  const makeFullDocSnapshot = async (
+    targetDoc: ActiveDocument,
+    label: string
+  ): Promise<HistorySnapshot> => {
+    const entries: HistoryPageEntry[] = [];
+    for (const p of targetDoc.pages) {
+      const blob = await dataUrlToBlobFast(p.currentDataUrl);
+      const originalBlob =
+        p.originalDataUrl === p.currentDataUrl
+          ? blob
+          : await dataUrlToBlobFast(p.originalDataUrl);
+      entries.push({
+        blob,
+        originalBlob,
+        width: p.width,
+        height: p.height,
+        regions: p.regions,
+        layers: p.layers,
+        sourceMetadata: p.sourceMetadata
+      });
+    }
+    const cur = entries[targetDoc.activePageIndex] ?? entries[0];
+    return {
+      pageIndex: targetDoc.activePageIndex,
+      blob: cur.blob,
+      originalBlob: cur.originalBlob,
+      width: cur.width,
+      height: cur.height,
+      regions: cur.regions,
+      layers: cur.layers,
+      allPages: entries,
+      label
+    };
+  };
+
+  const restoreAllPagesFromEntries = async (
+    entries: HistoryPageEntry[]
+  ): Promise<DocumentPage[]> => {
+    const restored: DocumentPage[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const url = await blobToDataUrl(e.blob);
+      const origUrl = e.originalBlob === e.blob ? url : await blobToDataUrl(e.originalBlob);
+      restored.push({
+        index: i,
+        currentDataUrl: url,
+        originalDataUrl: origUrl,
+        width: e.width,
+        height: e.height,
+        regions: e.regions,
+        layers: e.layers ?? [],
+        sourceMetadata: e.sourceMetadata
+      });
+    }
+    return restored;
+  };
+
   const handleUndo = async () => {
     if (!doc || undoStack.length === 0 || actionBusy) return;
     const last = undoStack[undoStack.length - 1];
+
+    if (last.allPages) {
+      const redoSnap = await makeFullDocSnapshot(doc, last.label);
+      const restoredPages = await restoreAllPagesFromEntries(last.allPages);
+      setRedoStack((prev) => [...prev, redoSnap]);
+      setUndoStack((prev) => {
+        const next = prev.slice(0, -1);
+        if (next.length === 0) setIsDirty(false);
+        return next;
+      });
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              pages: restoredPages,
+              activePageIndex: Math.min(last.pageIndex, restoredPages.length - 1),
+              sourceType: restoredPages.length > 1 ? 'pdf' : prev.sourceType
+            }
+          : prev
+      );
+      setSelectedRegionId(null);
+      setEditingRegionId(null);
+      setEditingStyle(null);
+      setAutoFixNotice(null);
+      notify('Son işlem geri alındı.');
+      return;
+    }
+
     const currPage = doc.pages[last.pageIndex];
     if (!currPage) return;
 
@@ -1089,6 +1274,27 @@ export default function App() {
   const handleRedo = async () => {
     if (!doc || redoStack.length === 0 || actionBusy) return;
     const next = redoStack[redoStack.length - 1];
+
+    if (next.allPages) {
+      const undoSnap = await makeFullDocSnapshot(doc, next.label);
+      const restoredPages = await restoreAllPagesFromEntries(next.allPages);
+      setUndoStack((prev) => [...prev, undoSnap]);
+      setRedoStack((prev) => prev.slice(0, -1));
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              pages: restoredPages,
+              activePageIndex: Math.min(next.pageIndex, restoredPages.length - 1),
+              sourceType: restoredPages.length > 1 ? 'pdf' : prev.sourceType
+            }
+          : prev
+      );
+      setAutoFixNotice(null);
+      notify('İşlem ileri alındı.');
+      return;
+    }
+
     const currPage = doc.pages[next.pageIndex];
     if (!currPage) return;
 
@@ -1117,6 +1323,59 @@ export default function App() {
     });
     setAutoFixNotice(null);
     notify('İşlem ileri alındı.');
+  };
+
+  const handleSplitBookSpread = async () => {
+    if (!doc || !activePage || actionBusy) return;
+    setAutoMenuOpen(false);
+    setActionBusy(true);
+    notify('Çift sayfa cilt çizgisinden ikiye bölünüyor...');
+    try {
+      const snap = await makeFullDocSnapshot(doc, 'Çift Sayfa Böl');
+      const res = await splitBookSpreadDataUrl(activePage.currentDataUrl);
+      const leftPage: DocumentPage = {
+        index: activePage.index,
+        originalDataUrl: res.left.dataUrl,
+        currentDataUrl: res.left.dataUrl,
+        width: res.left.width,
+        height: res.left.height,
+        regions: [],
+        sourceMetadata: activePage.sourceMetadata
+      };
+      const rightPage: DocumentPage = {
+        index: activePage.index + 1,
+        originalDataUrl: res.right.dataUrl,
+        currentDataUrl: res.right.dataUrl,
+        width: res.right.width,
+        height: res.right.height,
+        regions: [],
+        sourceMetadata: activePage.sourceMetadata
+      };
+      commitUndoSnapshot(snap);
+      setDoc((prev) => {
+        if (!prev) return prev;
+        const next = [
+          ...prev.pages.slice(0, activePage.index),
+          leftPage,
+          rightPage,
+          ...prev.pages.slice(activePage.index + 1)
+        ];
+        return {
+          ...prev,
+          sourceType: 'pdf',
+          mimeType: 'application/pdf',
+          pages: reindexPages(next),
+          activePageIndex: activePage.index,
+          updatedAt: Date.now()
+        };
+      });
+      setAutoFixNotice(null);
+      notify('Çift sayfa sol ve sağ olarak 2 ayrı sayfaya bölündü (Geri Al destekli).');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Sayfa bölünemedi.', 'error');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   /** Crops the current image and its Before/After companion identically so Compare stays aligned. */
@@ -1623,8 +1882,10 @@ export default function App() {
         quality: opts.pdfQuality,
         searchable: opts.searchablePdf,
         maxBytes: opts.maxPdfBytes,
+        maxLongEdgeOverride: opts.maxLongEdgeOverride,
         footerPageNumbers: opts.footerPageNumbers,
-        footerDate: opts.footerDate
+        footerDate: opts.footerDate,
+        password: opts.pdfPassword
       });
     }
     const flattenedUrl = await flattenPageDataUrl(activePage);
@@ -3057,6 +3318,29 @@ export default function App() {
       caches
         .open('docfix-shared-files')
         .then(async (cache) => {
+          const manifestRes = await cache.match('/__shared_manifest__');
+          if (manifestRes) {
+            const manifest = (await manifestRes.json()) as {
+              files?: Array<{ key: string; name: string; type: string }>;
+            };
+            await cache.delete('/__shared_manifest__');
+            const sharedFiles: File[] = [];
+            for (const item of manifest.files ?? []) {
+              const fileRes = await cache.match(item.key);
+              if (!fileRes) continue;
+              const blob = await fileRes.blob();
+              await cache.delete(item.key);
+              sharedFiles.push(
+                new File([blob], item.name || 'paylasilan-belge.png', {
+                  type: item.type || blob.type || 'image/png'
+                })
+              );
+            }
+            if (sharedFiles.length > 0) {
+              await handleOpenMultipleSharedFiles(sharedFiles);
+              return;
+            }
+          }
           const res = await cache.match('/__shared_file__');
           if (!res) return;
           const blob = await res.blob();
@@ -3740,6 +4024,24 @@ export default function App() {
                   <FileText className="w-4 h-4" />
                   {t('toWord')}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIdCardWizardOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-sky-600/10 hover:bg-sky-600/20 border border-sky-500/35 text-sky-700 dark:text-sky-300 font-medium text-sm transition"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  {lang === 'en' ? 'ID Card A4' : 'Kimlik A4'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setReceiptModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-amber-600/10 hover:bg-amber-600/20 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-medium text-sm transition"
+                >
+                  <Receipt className="w-4 h-4" />
+                  {lang === 'en' ? 'Receipts → Excel' : 'Fiş → Masraf Excel'}
+                </button>
               </div>
 
               <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)]">
@@ -3885,13 +4187,7 @@ export default function App() {
                   <span className="text-[var(--ink-secondary)]">
                     Otomatik düzeltme uygulandı
                   </span>
-                  {(
-                    [
-                      { id: 'color', label: 'Renkli' },
-                      { id: 'bw', label: 'Siyah-Beyaz' },
-                      { id: 'soft', label: 'Gölge Sil' }
-                    ] as Array<{ id: AutoScanMode; label: string }>
-                  ).map((m) => (
+                  {AUTO_SCAN_MODES.map((m) => (
                     <button
                       key={m.id}
                       type="button"
@@ -3908,7 +4204,7 @@ export default function App() {
                           : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                       }`}
                     >
-                      {m.label}
+                      {lang === 'en' ? m.shortEn : m.shortTr}
                     </button>
                   ))}
                   <button
@@ -4232,6 +4528,47 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setReceiptModalOpen(true)}
+                className={dockBtn(receiptModalOpen)}
+                title="Birden fazla fişten formüllü masraf Excel raporu üret"
+              >
+                <Receipt className="w-4 h-4 text-amber-500" />
+                <span>{lang === 'en' ? 'Receipts' : 'Fiş Excel'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIdCardWizardOpen(true)}
+                className={dockBtn(idCardWizardOpen)}
+                title="Kimlik/Ehliyet ön-arka A4 güvenli paylaşım sihirbazı"
+              >
+                <CreditCard className="w-4 h-4 text-sky-400" />
+                <span>{lang === 'en' ? 'ID Card' : 'Kimlik A4'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCompareModalOpen(true)}
+                className={dockBtn(compareModalOpen)}
+                title="İki belgeyi görsel ve metin farkıyla karşılaştır"
+              >
+                <FileDiff className="w-4 h-4 text-violet-400" />
+                <span>{lang === 'en' ? 'Compare' : 'Karşılaştır'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleSplitBookSpread()}
+                className={dockBtn(false)}
+                title="Açık kitap/defter fotoğrafını ortadan 2 ayrı sayfaya böl"
+              >
+                <BookOpen className="w-4 h-4 text-teal-400" />
+                <span>{lang === 'en' ? 'Split Spread' : 'Çift Sayfa Böl'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPagesModalOpen(true)}
                 className={dockBtn(false)}
               >
@@ -4281,6 +4618,22 @@ export default function App() {
                         id: 'soft',
                         label: t('modeSoft'),
                         desc: t('modeSoftDesc')
+                      },
+                      {
+                        id: 'pencil',
+                        label: lang === 'en' ? 'Pencil / Handwriting' : 'Kurşun Kalem / El Yazısı',
+                        desc:
+                          lang === 'en'
+                            ? 'Boosts faint graphite & pencil strokes on clean white paper'
+                            : 'Silik kurşun kalem notlarını kaybetmeden okunaklı netleştirir'
+                      },
+                      {
+                        id: 'whiteboard',
+                        label: lang === 'en' ? 'Whiteboard' : 'Beyaz Tahta',
+                        desc:
+                          lang === 'en'
+                            ? 'Removes glare & makes colored whiteboard markers vivid'
+                            : 'Parlamayı temizler ve renkli tahta kalemlerini canlı çıkarır'
                       }
                     ] as Array<{ id: AutoScanMode; label: string; desc: string }>
                   ).map((m) => (
@@ -4301,6 +4654,22 @@ export default function App() {
                       <p className="text-[11px] text-[var(--ink-muted)]">{m.desc}</p>
                     </button>
                   ))}
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleSplitBookSpread()}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--surface-hover)] transition disabled:opacity-45"
+                  >
+                    <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                      {lang === 'en' ? 'Split Book Spread (2 Pages)' : 'Kitap / Çift Sayfa Böl (2 Sayfa)'}
+                    </p>
+                    <p className="text-[11px] text-[var(--ink-muted)]">
+                      {lang === 'en'
+                        ? 'Auto-detects center spine gutter and splits into 2 clean pages'
+                        : 'Cilt çizgisini bulur, sol ve sağ sayfayı 2 ayrı sayfaya ayırır'}
+                    </p>
+                  </button>
                 </div>
               </>
             )}
@@ -4483,6 +4852,12 @@ export default function App() {
           );
           notify('Belge yeniden adlandırıldı.');
         }}
+        onUpdateMeta={async (id, meta) => {
+          await updateArchivedItemMeta(id, meta);
+          const refreshed = await listArchivedItems();
+          setArchiveItems(refreshed);
+          notify('Arşiv klasör ve etiketleri güncellendi.');
+        }}
         onDeleteItem={async (id) => {
           await deleteArchivedItem(id);
           setArchiveItems((prev) => prev.filter((x) => x.id !== id));
@@ -4493,6 +4868,29 @@ export default function App() {
           setArchiveItems([]);
           notify('Tüm arşiv temizlendi.');
         }}
+      />
+
+      <IdCardWizardModal
+        open={idCardWizardOpen}
+        onClose={() => setIdCardWizardOpen(false)}
+        onOpenInEditor={(url, fileName) => {
+          void openImageDataUrl(url, fileName, 'image/png');
+        }}
+      />
+
+      <ReceiptExpenseModal
+        open={receiptModalOpen}
+        activePages={doc?.pages ?? []}
+        ocrLanguage={settings.ocrLanguage}
+        onClose={() => setReceiptModalOpen(false)}
+      />
+
+      <DocCompareModal
+        open={compareModalOpen}
+        activeDoc={doc}
+        archiveItems={archiveItems}
+        ocrLanguage={settings.ocrLanguage}
+        onClose={() => setCompareModalOpen(false)}
       />
 
       <SettingsModal

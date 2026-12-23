@@ -270,12 +270,14 @@ function cornerAngleDeg(prev: Point2D, corner: Point2D, next: Point2D): number {
  * document / PDF page.
  */
 function detectDocumentQuad(
-  img: HTMLImageElement
+  img: HTMLImageElement | HTMLCanvasElement,
+  maxSmall: number = 560,
+  minAreaRatio: number = 0.25
 ): [Point2D, Point2D, Point2D, Point2D] | null {
-  const srcW = img.naturalWidth;
-  const srcH = img.naturalHeight;
+  const srcW = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
+  const srcH = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+  if (srcW < 40 || srcH < 40) return null;
 
-  const maxSmall = 560;
   const scale = Math.min(1, maxSmall / Math.max(srcW, srcH));
   const w = Math.max(60, Math.round(srcW * scale));
   const h = Math.max(60, Math.round(srcH * scale));
@@ -421,7 +423,7 @@ function detectDocumentQuad(
   }
 
   const areaRatio = bestPixels.length / (w * h);
-  if (areaRatio < 0.25 || areaRatio > 0.94) {
+  if (areaRatio < minAreaRatio || areaRatio > 0.94) {
     return null;
   }
 
@@ -2985,6 +2987,103 @@ function normalizeIlluminationAndScan(
     return;
   }
 
+  if (mode === 'pencil') {
+    const total = w * h;
+    const relL = new Float32Array(total);
+    const scaleX = (bw - 1) / Math.max(1, w - 1);
+    const scaleY = (bh - 1) / Math.max(1, h - 1);
+
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const fx = x * scaleX;
+        const gx0 = Math.floor(fx);
+        const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+        const wx = fx - gx0;
+        const bgL = Math.max(38, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
+        const i = row + x;
+        const p = i * 4;
+        const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+        relL[i] = Math.min(1.08, lum / bgL);
+      }
+    }
+
+    const denL = bilateralDenoiseRelL(relL, w, h, 0.05, 1.1, 1);
+    const sharpL = sharpenRelL(denL, w, h, 0.85, 0.24, upscaleFactor);
+    for (let i = 0; i < total; i++) {
+      const sl = sharpL[i];
+      let v: number;
+      if (sl >= 0.945) {
+        v = 255;
+      } else if (sl <= 0.42) {
+        v = 12;
+      } else {
+        const t = (sl - 0.42) / (0.945 - 0.42);
+        v = Math.round(12 + Math.pow(t, 1.9) * 243);
+      }
+      const p = i * 4;
+      d[p] = v;
+      d[p + 1] = v;
+      d[p + 2] = v;
+    }
+    cleanBorderRimBuffer(d, w, h);
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
+
+  if (mode === 'whiteboard') {
+    const scaleX = (bw - 1) / Math.max(1, w - 1);
+    const scaleY = (bh - 1) / Math.max(1, h - 1);
+    for (let y = 0; y < h; y++) {
+      const fy = y * scaleY;
+      const gy0 = Math.floor(fy);
+      const gy1 = gy0 + 1 < bh ? gy0 + 1 : bh - 1;
+      const wy = fy - gy0;
+      const ny = y / Math.max(1, h - 1);
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const fx = x * scaleX;
+        const gx0 = Math.floor(fx);
+        const gx1 = gx0 + 1 < bw ? gx0 + 1 : bw - 1;
+        const wx = fx - gx0;
+        const nx = x / Math.max(1, w - 1);
+        const bgL = Math.max(40, sampleBilinear(sL, gx0, gx1, gy0, gy1, wx, wy));
+        const bgR = Math.max(36, bgL * sampleWb(wbGridR, nx, ny));
+        const bgG = Math.max(36, bgL * sampleWb(wbGridG, nx, ny));
+        const bgB = Math.max(36, bgL * sampleWb(wbGridB, nx, ny));
+        const p = (row + x) * 4;
+        const nr = Math.min(1.12, d[p] / bgR);
+        const ng = Math.min(1.12, d[p + 1] / bgG);
+        const nb = Math.min(1.12, d[p + 2] / bgB);
+        const relLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+        const maxN = Math.max(nr, ng, nb);
+        const minN = Math.min(nr, ng, nb);
+        const chroma = maxN - minN;
+        if (relLum >= 0.87 && chroma < 0.085) {
+          d[p] = 255;
+          d[p + 1] = 255;
+          d[p + 2] = 255;
+        } else {
+          const t = Math.max(0, Math.min(1, (relLum - 0.32) / (0.87 - 0.32)));
+          const baseLum = Math.pow(t, 1.55) * 255;
+          const boost = chroma > 0.08 ? 2.35 : 1.15;
+          const curLum = relLum * 255;
+          d[p] = Math.max(0, Math.min(255, Math.round(baseLum + (nr * 255 - curLum) * boost)));
+          d[p + 1] = Math.max(0, Math.min(255, Math.round(baseLum + (ng * 255 - curLum) * boost)));
+          d[p + 2] = Math.max(0, Math.min(255, Math.round(baseLum + (nb * 255 - curLum) * boost)));
+        }
+      }
+    }
+    despeckleIsolatedDustBuffer(d, w, h);
+    cleanBorderRimBuffer(d, w, h);
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
+
   const outRGB = new Float32Array(w * h * 3);
   const scaleX = (bw - 1) / Math.max(1, w - 1);
   const scaleY = (bh - 1) / Math.max(1, h - 1);
@@ -3255,6 +3354,115 @@ function normalizeIlluminationAndScan(
   }
 
   ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Lightweight live-camera quad detector running on a downscaled canvas (default 320px).
+ * Returns 4 page corners in the canvas's pixel coordinates, or `null` when no clear sheet is found.
+ */
+export function detectDocumentQuadOnCanvas(
+  canvas: HTMLCanvasElement,
+  maxSmall: number = 320,
+  minAreaRatio: number = 0.22
+): QuadCorners | null {
+  return detectDocumentQuad(canvas, maxSmall, minAreaRatio);
+}
+
+/**
+ * Detects the center spine gutter (within 40%–60% X) of an open book/notebook spread
+ * and splits it into two separate cleaned A4-ready pages (left page, then right page).
+ */
+export async function splitBookSpreadDataUrl(
+  dataUrl: string,
+  options: { splitRatio?: number; cleanSpineShadow?: boolean } = {}
+): Promise<{
+  left: { dataUrl: string; width: number; height: number };
+  right: { dataUrl: string; width: number; height: number };
+  splitRatio: number;
+}> {
+  const img = await loadImage(dataUrl);
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (w < 40 || h < 20) {
+    throw new Error('Çift sayfa bölmek için görüntü çok küçük.');
+  }
+
+  let splitRatio = options.splitRatio ?? 0.5;
+  if (options.splitRatio === undefined) {
+    const pw = Math.min(480, w);
+    const ph = Math.max(40, Math.round((h / w) * pw));
+    const pc = document.createElement('canvas');
+    pc.width = pw;
+    pc.height = ph;
+    const pctx = pc.getContext('2d', { willReadFrequently: true });
+    if (pctx) {
+      pctx.drawImage(img, 0, 0, pw, ph);
+      const pd = pctx.getImageData(0, 0, pw, ph).data;
+      const xStart = Math.round(pw * 0.42);
+      const xEnd = Math.round(pw * 0.58);
+      const yStart = Math.round(ph * 0.08);
+      const yEnd = Math.round(ph * 0.92);
+      let bestX = Math.round(pw * 0.5);
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let x = xStart; x <= xEnd; x++) {
+        let lumSum = 0;
+        let gradSum = 0;
+        let cnt = 0;
+        for (let y = yStart; y < yEnd; y++) {
+          const i = (y * pw + x) * 4;
+          const lum = 0.299 * pd[i] + 0.587 * pd[i + 1] + 0.114 * pd[i + 2];
+          lumSum += lum;
+          if (x > 0 && x < pw - 1) {
+            const il = (y * pw + x - 1) * 4;
+            const ir = (y * pw + x + 1) * 4;
+            const ll = 0.299 * pd[il] + 0.587 * pd[il + 1] + 0.114 * pd[il + 2];
+            const lr = 0.299 * pd[ir] + 0.587 * pd[ir + 1] + 0.114 * pd[ir + 2];
+            gradSum += Math.abs(lr - ll);
+          }
+          cnt++;
+        }
+        const avgLum = lumSum / Math.max(1, cnt);
+        const avgGrad = gradSum / Math.max(1, cnt);
+        const centerBias = Math.abs(x / pw - 0.5) * 45;
+        const score = avgLum * 0.8 + avgGrad * 1.4 + centerBias;
+        if (score < bestScore) {
+          bestScore = score;
+          bestX = x;
+        }
+      }
+      splitRatio = Math.max(0.4, Math.min(0.6, bestX / pw));
+    }
+  }
+
+  const splitX = Math.max(10, Math.min(w - 10, Math.round(w * splitRatio)));
+  const trimMargin = Math.min(12, Math.round(w * 0.004));
+
+  const renderHalf = (sx: number, sw: number) => {
+    const c = document.createElement('canvas');
+    c.width = sw;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('Sayfa tuvali oluşturulamadı.');
+    ctx.drawImage(img, sx, 0, sw, h, 0, 0, sw, h);
+    if (options.cleanSpineShadow !== false) {
+      normalizeIlluminationAndScan(c, 'soft', 1);
+    }
+    return {
+      dataUrl: c.toDataURL('image/png'),
+      width: sw,
+      height: h
+    };
+  };
+
+  const leftW = Math.max(16, splitX - trimMargin);
+  const rightX = Math.min(w - 16, splitX + trimMargin);
+  const rightW = Math.max(16, w - rightX);
+
+  return {
+    left: renderHalf(0, leftW),
+    right: renderHalf(rightX, rightW),
+    splitRatio
+  };
 }
 
 /**

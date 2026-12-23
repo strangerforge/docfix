@@ -50,9 +50,38 @@ function getDb(): Promise<IDBPDatabase> {
   return dbPromise;
 }
 
+const MAX_SEARCH_TEXT_CHARS = 40_000;
+
+export function buildArchiveSearchText(pages: ArchivedItem['pages']): string {
+  const parts: string[] = [];
+  let len = 0;
+  for (const p of pages) {
+    for (const r of p.regions ?? []) {
+      if (r.deleted) continue;
+      const t = r.text.trim();
+      if (!t) continue;
+      if (len + t.length + 1 > MAX_SEARCH_TEXT_CHARS) {
+        return parts.join(' ');
+      }
+      parts.push(t);
+      len += t.length + 1;
+    }
+  }
+  return parts.join(' ');
+}
+
 export async function saveArchivedItem(item: ArchivedItem): Promise<void> {
   const db = await getDb();
-  await db.put(STORE_ARCHIVE, item);
+  // Preserve user-assigned folder & tags when an already-archived document is re-saved
+  const existing = (await db.get(STORE_ARCHIVE, item.id)) as ArchivedItem | undefined;
+  const computedSearch = item.searchText ?? buildArchiveSearchText(item.pages);
+  const merged: ArchivedItem = {
+    ...item,
+    folder: item.folder ?? existing?.folder ?? 'Genel',
+    tags: item.tags ?? existing?.tags ?? [],
+    searchText: computedSearch || existing?.searchText || ''
+  };
+  await db.put(STORE_ARCHIVE, merged);
   // Keep IndexedDB quota healthy by pruning oldest items beyond MAX_ARCHIVED_DOCS
   const all = (await db.getAll(STORE_ARCHIVE)) as ArchivedItem[];
   if (all.length > MAX_ARCHIVED_DOCS) {
@@ -62,6 +91,26 @@ export async function saveArchivedItem(item: ArchivedItem): Promise<void> {
       await db.delete(STORE_ARCHIVE, old.id);
     }
   }
+}
+
+export async function updateArchivedItemMeta(
+  id: string,
+  meta: { folder?: string; tags?: string[] }
+): Promise<void> {
+  const db = await getDb();
+  const existing = (await db.get(STORE_ARCHIVE, id)) as ArchivedItem | undefined;
+  if (!existing) return;
+  const cleanFolder = meta.folder !== undefined ? meta.folder.trim() || 'Genel' : existing.folder ?? 'Genel';
+  const cleanTags =
+    meta.tags !== undefined
+      ? Array.from(new Set(meta.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 12)
+      : existing.tags ?? [];
+  await db.put(STORE_ARCHIVE, {
+    ...existing,
+    folder: cleanFolder,
+    tags: cleanTags,
+    updatedAt: Date.now()
+  });
 }
 
 export async function listArchivedItems(): Promise<ArchivedItem[]> {

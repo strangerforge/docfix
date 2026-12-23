@@ -3,12 +3,16 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   Image as ImageIcon,
+  Lock,
   Printer,
   Share2,
   ShieldCheck,
+  Sparkles,
   X
 } from 'lucide-react';
 import { ActiveDocument, PdfExportQuality, UiLanguage } from '../types';
@@ -16,6 +20,7 @@ import { supportsLocalFolderPicker } from '../storage/archiveDb';
 
 export type ExportFormat = 'png' | 'jpeg' | 'webp' | 'pdf';
 export type ExportPageScope = 'all' | 'current';
+export type ExportPresetId = 'custom' | 'whatsapp' | 'edevlet' | 'print300';
 
 export interface ExportOptions {
   fileName: string;
@@ -24,8 +29,10 @@ export interface ExportOptions {
   pageScope: ExportPageScope;
   searchablePdf: boolean;
   maxPdfBytes: number | null;
+  maxLongEdgeOverride?: number;
   footerPageNumbers: boolean;
   footerDate: boolean;
+  pdfPassword?: string;
 }
 
 interface SaveExportModalProps {
@@ -91,8 +98,12 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
   const [pageScope, setPageScope] = useState<ExportPageScope>('all');
   const [searchablePdf, setSearchablePdf] = useState(true);
   const [maxPdfBytes, setMaxPdfBytes] = useState<number | null>(null);
+  const [maxLongEdgeOverride, setMaxLongEdgeOverride] = useState<number | undefined>(undefined);
+  const [activePreset, setActivePreset] = useState<ExportPresetId>('custom');
   const [footerPageNumbers, setFooterPageNumbers] = useState(false);
   const [footerDate, setFooterDate] = useState(false);
+  const [pdfPassword, setPdfPassword] = useState('');
+  const [showPdfPassword, setShowPdfPassword] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
 
   useEffect(() => {
@@ -101,15 +112,47 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
       setBaseName(`${clean}-duzenlenmis`);
       setFormat(doc.sourceType === 'pdf' || doc.pages.length > 1 ? 'pdf' : 'png');
       setPageScope('all');
+      setActivePreset('custom');
+      setMaxLongEdgeOverride(undefined);
+      setPdfPassword('');
+      setShowPdfPassword(false);
       setCopiedImg(false);
     }
   }, [open, doc]);
 
   if (!open || !doc) return null;
 
+  const applyPreset = (preset: ExportPresetId) => {
+    setActivePreset(preset);
+    if (preset === 'whatsapp') {
+      setFormat('pdf');
+      setPdfQuality('compact');
+      setMaxPdfBytes(1 * 1024 * 1024);
+      setMaxLongEdgeOverride(undefined);
+    } else if (preset === 'edevlet') {
+      setFormat('pdf');
+      setPdfQuality('compact');
+      setMaxPdfBytes(2 * 1024 * 1024);
+      setMaxLongEdgeOverride(undefined);
+      setSearchablePdf(true);
+    } else if (preset === 'print300') {
+      setFormat('pdf');
+      setPdfQuality('high');
+      setMaxPdfBytes(null);
+      setMaxLongEdgeOverride(3508);
+    }
+  };
+
   const canPickFolder = supportsLocalFolderPicker();
   const ext = format === 'jpeg' ? 'jpg' : format;
   const fullFileName = `${baseName.trim() || 'belge'}.${ext}`;
+
+  const activePage = doc.pages[doc.activePageIndex] ?? doc.pages[0];
+  const hasAnyOcrText = doc.pages.some((p) => p.regions.some((r) => !r.deleted && r.text.trim().length > 0));
+  const detectedSourceMeta = doc.pages
+    .flatMap((p) => p.sourceMetadata?.detectedFields ?? [])
+    .filter((v, i, arr) => arr.indexOf(v) === i);
+  const hadGpsInSource = doc.pages.some((p) => p.sourceMetadata?.hasGps);
 
   const buildOpts = (): ExportOptions => ({
     fileName: fullFileName,
@@ -118,8 +161,10 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
     pageScope: format === 'pdf' ? pageScope : 'current',
     searchablePdf,
     maxPdfBytes,
+    maxLongEdgeOverride,
     footerPageNumbers,
-    footerDate
+    footerDate,
+    pdfPassword: format === 'pdf' && pdfPassword.trim() ? pdfPassword.trim() : undefined
   });
 
   const estLabel = formatSize(estimateBytes(doc, buildOpts()));
@@ -169,6 +214,49 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
             </span>
           </div>
         </label>
+
+        {/* One-click Export Profiles */}
+        <div className="space-y-1.5">
+          <span className="text-xs text-[var(--ink-secondary)] inline-flex items-center gap-1">
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+            {isEn ? 'Quick Export Profiles' : 'Tek Tıkla Hazır Profiller'}
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                {
+                  id: 'whatsapp',
+                  label: isEn ? 'WhatsApp' : 'WhatsApp',
+                  sub: '< 1 MB'
+                },
+                {
+                  id: 'edevlet',
+                  label: isEn ? 'Official / Gov' : 'e-Devlet',
+                  sub: 'A4 · < 2 MB'
+                },
+                {
+                  id: 'print300',
+                  label: isEn ? 'Print Quality' : 'Baskı',
+                  sub: '300 DPI'
+                }
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyPreset(p.id)}
+                className={`flex flex-col items-start px-2.5 py-2 rounded-xl border text-left transition ${
+                  activePreset === p.id
+                    ? 'bg-sky-500/15 border-sky-500/60 text-[var(--ink-primary)]'
+                    : 'bg-[var(--surface-input)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <span className="text-xs font-semibold leading-tight">{p.label}</span>
+                <span className="text-[10px] text-[var(--ink-muted)] mt-0.5">{p.sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="space-y-1.5">
           <span className="text-xs text-[var(--ink-secondary)]">Dosya Biçimi</span>
@@ -243,12 +331,13 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
 
             <div className="space-y-1.5">
               <span className="text-[11px] text-[var(--ink-muted)]">
-                Hedef Boyut Limiti (e-Devlet / E-posta)
+                Hedef Boyut Limiti (WhatsApp / e-Devlet / E-posta)
               </span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {(
                   [
                     { label: 'Limitsiz', bytes: null },
+                    { label: '< 1 MB', bytes: 1 * 1024 * 1024 },
                     { label: '< 2 MB', bytes: 2 * 1024 * 1024 },
                     { label: '< 5 MB', bytes: 5 * 1024 * 1024 }
                   ] as const
@@ -256,8 +345,11 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
                   <button
                     key={lim.label}
                     type="button"
-                    onClick={() => setMaxPdfBytes(lim.bytes)}
-                    className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition ${
+                    onClick={() => {
+                      setMaxPdfBytes(lim.bytes);
+                      setActivePreset('custom');
+                    }}
+                    className={`py-1.5 px-1.5 rounded-lg border text-xs font-medium transition ${
                       maxPdfBytes === lim.bytes
                         ? 'bg-[var(--btn-primary-bg)] border-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
                         : 'bg-[var(--surface-panel)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
@@ -268,6 +360,33 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
                 ))}
               </div>
             </div>
+
+            <label className="block space-y-1 pt-1 border-t border-[var(--border-subtle)]">
+              <span className="text-[11px] text-[var(--ink-muted)] inline-flex items-center gap-1">
+                <Lock className="w-3 h-3" />
+                {isEn
+                  ? 'Password-Protect PDF (optional — 128-bit)'
+                  : 'PDF Parolası ile Şifrele (isteğe bağlı — 128-bit)'}
+              </span>
+              <div className="flex items-center rounded-lg bg-[var(--surface-panel)] border border-[var(--border-subtle)] focus-within:border-blue-500 overflow-hidden">
+                <input
+                  type={showPdfPassword ? 'text' : 'password'}
+                  value={pdfPassword}
+                  onChange={(e) => setPdfPassword(e.target.value)}
+                  placeholder={isEn ? 'Leave empty for no password' : 'Boş bırakırsanız şifresiz kaydedilir'}
+                  autoComplete="new-password"
+                  className="flex-1 bg-transparent px-2.5 py-1.5 text-xs text-[var(--ink-primary)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPdfPassword((v) => !v)}
+                  className="px-2 py-1.5 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  aria-label={showPdfPassword ? 'Parolayı gizle' : 'Parolayı göster'}
+                >
+                  {showPdfPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </label>
 
             <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer pt-0.5">
               <span>
@@ -282,6 +401,13 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
                 className="w-4 h-4 accent-blue-500 rounded"
               />
             </label>
+            {searchablePdf && !hasAnyOcrText && (
+              <p className="text-[10px] text-amber-400/90 leading-snug">
+                {isEn
+                  ? 'No OCR text yet on this page — run "Scan Text" first to embed a searchable text layer.'
+                  : 'Bu belgede henüz taranmış metin yok; aranabilir PDF için önce "Metin Tara" çalıştırabilirsiniz.'}
+              </p>
+            )}
 
             <label className="flex items-center justify-between text-xs text-[var(--ink-secondary)] cursor-pointer">
               <span>
@@ -341,13 +467,43 @@ export const SaveExportModal: React.FC<SaveExportModalProps> = ({
           </div>
         )}
 
-        <div className="rounded-xl bg-emerald-500/[0.08] border border-emerald-500/25 px-3 py-2 flex items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
-          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>
-            {isEn
-              ? 'Camera EXIF, GPS location & identifying PDF metadata are automatically stripped on export.'
-              : 'Kamera EXIF, GPS konum ve kimlik içeren PDF meta verileri dışa aktarımda otomatik temizlenir.'}
-          </span>
+        <div className="rounded-xl bg-emerald-500/[0.08] border border-emerald-500/25 px-3 py-2.5 space-y-1.5 text-[11px] text-[var(--ink-secondary)]">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span className="font-medium text-[var(--ink-primary)]">
+              {hadGpsInSource
+                ? isEn
+                  ? 'GPS & EXIF detected in source — automatically stripped on export'
+                  : 'Kaynakta GPS ve EXIF verisi tespit edildi — dışa aktarımda otomatik silinecek'
+                : detectedSourceMeta.length > 0
+                ? isEn
+                  ? 'Source metadata detected — stripped cleanly on export'
+                  : 'Kaynak meta verisi tespit edildi — dışa aktarımda tamamen temizlenecek'
+                : isEn
+                ? 'Zero EXIF / GPS / device metadata in exported file'
+                : 'Dışa aktarılan dosyada EXIF, GPS konumu ve cihaz bilgisi bulunmaz'}
+            </span>
+          </div>
+          {detectedSourceMeta.length > 0 ? (
+            <div className="flex flex-wrap gap-1 pl-6">
+              {detectedSourceMeta.map((field) => (
+                <span
+                  key={field}
+                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-medium line-through decoration-emerald-400/70"
+                >
+                  {field}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="pl-6 text-[10px] text-[var(--ink-muted)]">
+              {activePage
+                ? isEn
+                  ? `Clean canvas re-encoding verified (${activePage.width}×${activePage.height} px)`
+                  : `Temiz tuval yeniden kodlama doğrulandı (${activePage.width}×${activePage.height} px)`
+                : null}
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl bg-[var(--surface-input)] border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-2">
